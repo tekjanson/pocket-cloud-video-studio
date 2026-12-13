@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <meta name="theme-color" content="#050811" />
+  <title>Video Studio · Pocket Cloud</title>
+  <link rel="stylesheet" href="./shared-ui/tokens.css" />
+  <link rel="stylesheet" href="./shared-ui/motion.css" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+<div class="app-shell">
+  <header class="topbar">
+    <div class="topbar-left">
+      <a class="back-link" href="/" aria-label="Back to Pocket Cloud">←</a>
+      <div class="brand">
+        <span class="badge">YT</span>
+        <h1 class="pc-brand-h1">Video Studio</h1>
+      </div>
+      <select id="project-select" class="project-select" aria-label="Select video project"></select>
+      <button id="new-project-btn" class="btn btn-accent" type="button">+ New from Ramble</button>
+    </div>
+    <div class="topbar-right">
+      <button id="voices-btn" class="btn" type="button">🎙 Voice Clone</button>
+      <button id="workbench-btn" class="btn" type="button">📋 Workbench</button>
+      <button id="youtube-btn" class="btn btn-sky" type="button">▶ YouTube</button>
+      <span id="gpu-pill" class="pill">Voice GPU: checking…</span>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="stage-pane">
+      <div class="stage-toolbar">
+        <div class="tab-group" role="tablist" aria-label="Stage view">
+          <button id="tab-player" class="tab-btn active" type="button" data-tab="player">Watch Video</button>
+          <button id="tab-contact" class="tab-btn" type="button" data-tab="contact">Contact Sheet</button>
+          <button id="tab-thumb" class="tab-btn" type="button" data-tab="thumb">Thumbnail</button>
+          <button id="tab-audit" class="tab-btn" type="button" data-tab="audit">Consistency Audit</button>
+          <button id="tab-storyboard" class="tab-btn" type="button" data-tab="storyboard">Storyboard JSON</button>
+        </div>
+        <div class="stage-actions">
+          <label class="inline-label" for="rev-select">Revision</label>
+          <select id="rev-select" class="compact-select" aria-label="Build revision"></select>
+          <button id="build-draft-btn" class="btn" type="button">⚡ Build Draft</button>
+          <button id="build-final-btn" class="btn btn-sky" type="button">🎬 Build Final 1080p</button>
+        </div>
+      </div>
+
+      <div id="build-progress" class="progress-bar" hidden>
+        <div id="build-progress-fill" class="progress-fill"></div>
+        <span id="build-progress-text" class="progress-text">Rendering…</span>
+      </div>
+
+      <div id="view-player" class="stage-view">
+        <div class="video-frame-wrap">
+          <video id="video-player" class="video-player" controls playsinline preload="metadata"></video>
+          <div id="empty-video-state" class="empty-stage">
+            <p class="empty-title">No rendered build selected yet</p>
+            <p class="empty-sub">Create a video from a ramble or click Build Draft to render your first cut.</p>
+          </div>
+        </div>
+
+        <div id="timeline-strip" class="timeline-strip" aria-label="Scene timeline"></div>
+
+        <form id="feedback-form" class="feedback-bar">
+          <span id="current-time-pill" class="time-pill">00:00 · —</span>
+          <input
+            id="feedback-input"
+            class="feedback-input"
+            type="text"
+            placeholder="Watch and type what you don't like at this moment… (Shortcut: N)"
+            aria-label="Timestamped feedback note"
+          />
+          <button id="add-feedback-btn" class="btn btn-accent" type="submit">+ Add Note</button>
+        </form>
+      </div>
+
+      <div id="view-contact" class="stage-view" hidden>
+        <div class="media-preview-wrap">
+          <img id="contact-sheet-img" class="preview-img" alt="Rendered contact sheet across all scenes" />
+        </div>
+      </div>
+
+      <div id="view-thumb" class="stage-view" hidden>
+        <div class="media-preview-wrap">
+          <img id="thumbnail-img" class="preview-img" alt="Generated YouTube thumbnail" />
+        </div>
+      </div>
+
+      <div id="view-audit" class="stage-view" hidden>
+        <div class="sb-editor-bar">
+          <div class="audit-summary-head">
+            <span id="audit-score-pill" class="pill">Not audited yet</span>
+            <span id="audit-metrics-summary" class="muted-label">Run audit to verify voice F0 drift, loudness, ASR &amp; story alignment.</span>
+          </div>
+          <button id="run-audit-btn" class="btn btn-sky" type="button">Run Consistency Audit</button>
+        </div>
+        <div id="audit-checks-list" class="audit-list"></div>
+        <div class="audit-table-wrap">
+          <table class="audit-table" aria-label="Per-scene consistency matrix">
+            <thead>
+              <tr>
+                <th>Scene</th>
+                <th>Emotions</th>
+                <th>Visual</th>
+                <th>F0 Hz</th>
+                <th>Half Δst</th>
+                <th>RMS dB</th>
+                <th>ASR%</th>
+                <th>Luma</th>
+                <th>Motion</th>
+                <th>Story Overlap</th>
+              </tr>
+            </thead>
+            <tbody id="audit-matrix-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="view-storyboard" class="stage-view" hidden>
+        <div class="sb-editor-bar">
+          <span class="muted-label">Edit storyboard.json directly (scene caching skips unchanged scenes)</span>
+          <button id="save-storyboard-btn" class="btn btn-sky" type="button">Save Storyboard</button>
+        </div>
+        <textarea id="storyboard-json-editor" class="json-editor" aria-label="Storyboard JSON editor"></textarea>
+      </div>
+    </section>
+
+    <aside class="inspector-pane">
+      <section class="panel-card">
+        <div class="panel-head">
+          <h2>Watch Feedback Queue</h2>
+          <button id="apply-feedback-btn" class="btn btn-accent" type="button">✨ Apply Feedback (AGY)</button>
+        </div>
+        <div id="feedback-list" class="scroll-list"></div>
+        <div id="agy-log-wrap" class="agy-log-wrap" hidden>
+          <div class="agy-log-head">
+            <span id="agy-status-text">AGY Director running…</span>
+          </div>
+          <pre id="agy-log" class="agy-log"></pre>
+        </div>
+      </section>
+
+      <section class="panel-card scenes-card">
+        <div class="panel-head">
+          <h2>Scenes &amp; Voice Takes</h2>
+          <span id="scene-summary" class="muted-label">0 scenes</span>
+        </div>
+        <div id="scenes-list" class="scroll-list"></div>
+      </section>
+    </aside>
+  </main>
+
+  <div id="toast-banner" class="toast" hidden></div>
+
+  <!-- New Project / Ramble Modal -->
+  <dialog id="new-modal" class="modal">
+    <form id="new-project-form" class="modal-card">
+      <div class="modal-head">
+        <h2>New YouTube Video from Ramble</h2>
+        <button id="close-new-modal" class="btn" type="button">Close</button>
+      </div>
+      <div class="form-grid">
+        <label for="new-title">Video Title / Topic</label>
+        <input id="new-title" type="text" required placeholder="e.g. Pocket Cloud Demo: Old Phones Into a Personal AI Cloud" />
+
+        <label for="new-ramble">Ramble / Talking Points / Notes</label>
+        <textarea id="new-ramble" rows="6" placeholder="Dump your thoughts, rough outline, URLs to demo, or call notes here…"></textarea>
+
+        <div class="form-row">
+          <div>
+            <label for="new-format">Aspect Ratio</label>
+            <select id="new-format">
+              <option value="16:9">16:9 YouTube Standard (1920x1080)</option>
+              <option value="9:16">9:16 YouTube Shorts (1080x1920)</option>
+            </select>
+          </div>
+          <div>
+            <label for="new-voice-mode">Voice Engine</label>
+            <select id="new-voice-mode">
+              <option value="cloned">My Cloned Voice (Local GPU)</option>
+              <option value="kokoro">Kokoro TTS (Fast Baseline)</option>
+            </select>
+          </div>
+        </div>
+
+        <label for="new-voice-id">Voice Profile</label>
+        <select id="new-voice-id"></select>
+      </div>
+      <div class="modal-foot">
+        <button id="create-empty-btn" class="btn" type="button">Create Project Only</button>
+        <button id="create-agy-btn" class="btn btn-accent" type="submit">Create &amp; Draft with AGY</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Voice Cloning & Pronunciation Modal -->
+  <dialog id="voices-modal" class="modal">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <h2>Local Voice Cloning &amp; Pronunciation</h2>
+        <button id="close-voices-modal" class="btn" type="button">Close</button>
+      </div>
+      <div class="voice-grid">
+        <div class="voice-col">
+          <h3>1. Enroll Your Voice (6–10s clear speech)</h3>
+          <label for="enroll-name">Voice Name</label>
+          <input id="enroll-name" type="text" placeholder="e.g. narrator" value="narrator" />
+
+          <label for="enroll-transcript">Exact Spoken Transcript (auto-trimmed &amp; Whisper transcribed if blank)</label>
+          <input id="enroll-transcript" type="text" placeholder="Leave blank for automatic Whisper transcription" />
+
+          <div class="rec-controls">
+            <button id="mic-rec-btn" class="btn btn-accent" type="button">● Record from Mic</button>
+            <span id="mic-rec-status" class="muted-label">Ready</span>
+          </div>
+
+          <label for="enroll-file">Or Upload Audio File (WAV / MP3 / M4A)</label>
+          <input id="enroll-file" type="file" accept="audio/*" />
+
+          <button id="enroll-submit-btn" class="btn btn-sky" type="button">Enroll Voice on GPU</button>
+
+          <h3 class="mt-gap">Enrolled Cloned Voices</h3>
+          <div id="cloned-voices-list" class="mini-list"></div>
+        </div>
+
+        <div class="voice-col">
+          <h3>2. Test-Speak with Expressive Delivery</h3>
+          <div class="form-row">
+            <div>
+              <label for="test-voice-select">Voice</label>
+              <select id="test-voice-select"></select>
+            </div>
+            <div>
+              <label for="test-voice-engine">GPU Voice Engine</label>
+              <select id="test-voice-engine">
+                <option value="chatterbox">Chatterbox Expressive (Recommended)</option>
+                <option value="f5tts">F5-TTS Classic</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-row">
+            <div>
+              <label for="test-voice-emotion">Default Scene Emotion</label>
+              <select id="test-voice-emotion">
+                <option value="passionate">Passionate (Fire + Drive)</option>
+                <option value="excited">Excited / Upbeat</option>
+                <option value="hype">Hype / High Energy</option>
+                <option value="curious">Curious / Hook</option>
+                <option value="warm">Warm / Friendly</option>
+                <option value="serious">Serious / Grounded</option>
+                <option value="sad">Sad / Frustrated</option>
+                <option value="calm">Calm / Thoughtful</option>
+                <option value="neutral">Neutral</option>
+              </select>
+            </div>
+            <div>
+              <label for="test-voice-speed">Speaking Speed (<span id="test-speed-val">1.00x</span>)</label>
+              <div class="speed-row">
+                <input id="test-voice-speed" type="range" min="0.75" max="1.25" step="0.05" value="1.00" />
+              </div>
+            </div>
+          </div>
+          <div class="form-row">
+            <div>
+              <label for="test-voice-exag">Passion Intensity (<span id="test-exag-val">0.85</span>)</label>
+              <div class="speed-row">
+                <input id="test-voice-exag" type="range" min="0.20" max="1.30" step="0.05" value="0.85" />
+              </div>
+            </div>
+            <div>
+              <label for="test-voice-pitch">Pitch Shift (<span id="test-pitch-val">+0.0 st</span>)</label>
+              <div class="speed-row">
+                <input id="test-voice-pitch" type="range" min="-3.0" max="3.0" step="0.25" value="0" />
+              </div>
+            </div>
+          </div>
+          <div class="tag-chips" id="test-tag-chips" aria-label="Insert inline emotion tag">
+            <button type="button" class="chip-btn" data-tag="[curious]">[curious]</button>
+            <button type="button" class="chip-btn" data-tag="[excited]">[excited]</button>
+            <button type="button" class="chip-btn" data-tag="[hype]">[hype]</button>
+            <button type="button" class="chip-btn" data-tag="[serious]">[serious]</button>
+            <button type="button" class="chip-btn" data-tag="[sad]">[sad]</button>
+            <button type="button" class="chip-btn" data-tag="[pause 0.35s]">[pause 0.35s]</button>
+            <button type="button" class="chip-btn" data-tag="[pitch +1.0]">[pitch +1.0]</button>
+          </div>
+          <label for="test-voice-text">Script with Inline Delivery Notes</label>
+          <textarea id="test-voice-text" rows="3">[curious] Wait — can old phones really run your own AI cloud? [pause 0.35s] [excited] Oh yeah, and listen how alive this voice sounds!</textarea>
+          <button id="test-speak-btn" class="btn btn-accent" type="button">🔊 Synthesize Expressive Preview</button>
+          <audio id="test-audio-player" class="test-audio" controls></audio>
+
+          <h3 class="mt-gap">3. Pronunciation Dictionary (JSON)</h3>
+          <textarea id="pronunciation-editor" class="json-editor-sm" rows="5" aria-label="Pronunciation dictionary JSON"></textarea>
+          <button id="save-pronunciation-btn" class="btn btn-sky" type="button">Save Pronunciation Map</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- YouTube Connect & Draft Publish Modal -->
+  <dialog id="youtube-modal" class="modal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>YouTube Auto-Flow &amp; Publishing</h2>
+        <button id="close-youtube-modal" class="btn" type="button">Close</button>
+      </div>
+      <div id="yt-status-box" class="yt-box">Checking YouTube connection…</div>
+      <div id="yt-connect-section" class="form-grid" hidden>
+        <label for="yt-client-id">Google OAuth Client ID (optional — auto-detected from Waymark)</label>
+        <input id="yt-client-id" type="text" placeholder="Auto-detected if blank (xxx.apps.googleusercontent.com)" />
+        <label for="yt-client-secret">Google OAuth Client Secret (optional — auto-detected)</label>
+        <input id="yt-client-secret" type="password" placeholder="Auto-detected if blank" />
+        <button id="yt-connect-btn" class="btn btn-sky" type="button">Connect YouTube Channel</button>
+      </div>
+      <div id="yt-auth-step" class="yt-auth-step form-grid" hidden>
+        <div class="yt-auth-actions">
+          <a id="yt-auth-link" class="btn btn-accent yt-auth-link" href="#" target="_blank" rel="noopener noreferrer">Open Google Consent Page</a>
+          <button id="yt-copy-auth-btn" class="btn" type="button">Copy Consent URL</button>
+        </div>
+        <label for="yt-callback-url">Authorizing from phone or another device? Paste redirected URL or code</label>
+        <input id="yt-callback-url" type="text" placeholder="http://localhost:3000/auth/callback?code=..." />
+        <button id="yt-exchange-btn" class="btn btn-sky" type="button">Complete Authorization</button>
+      </div>
+      <div class="form-grid mt-gap">
+        <label for="yt-privacy">Upload Privacy Status</label>
+        <select id="yt-privacy">
+          <option value="unlisted">Unlisted Draft (Recommended — review in YouTube Studio)</option>
+          <option value="private">Private Draft</option>
+          <option value="public">Public (Live on Channel)</option>
+        </select>
+        <label for="yt-tags">Tags (comma-separated)</label>
+        <input id="yt-tags" type="text" value="PocketCloud, Homelab, SelfHosted, AI" />
+        <button id="yt-publish-btn" class="btn btn-accent" type="button">Upload Current Revision to YouTube</button>
+      </div>
+    </div>
+  </dialog>
+</div>
+
+<script src="./shared-ui/dom.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+{
+  "name": "video-studio",
+  "displayName": "Video Studio",
+  "version": "1.3.2",
+  "description": "Flexible Agentic YouTube Video Studio with Local Voice Cloning, Scene Caching & Watch-Feedback Loop",
+  "port": 4700,
+  "basePath": "/video-studio",
+  "routePrefix": "/video-studio",
+  "healthPath": "/video-studio/api/health",
+  "entry": "server.js",
+  "sharedLibs": [
+    "event-bus",
+    "app-kit",
+    "ui-kit"
+  ]
+}
