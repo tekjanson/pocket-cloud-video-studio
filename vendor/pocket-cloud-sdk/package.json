@@ -14,6 +14,7 @@
     "./vault": "./vault/index.js",
     "./context-router": "./context-router/index.js",
     "./agent-harness": "./agent-harness/index.js",
+    "./user-twin": "./user-twin/index.js",
     "./package.json": "./package.json"
   },
   "dependencies": {}

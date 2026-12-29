@@ -163,23 +163,28 @@ function createLocalAiClient(opts = {}) {
     }
   }
 
-  async function extractJson({ system = "", prompt = "", model = "qwen2.5:3b", timeoutMs = 8000 } = {}) {
+  async function extractJson({ system = "", prompt = "", model = "qwen2.5:3b", timeoutMs = 8000, options = null } = {}) {
     const cleanPrompt = String(prompt || "").trim();
     if (!cleanPrompt) return { ok: false, data: null, latencyMs: 0, tokPerSec: null, model, error: "Empty prompt" };
     const messages = [];
     if (system) messages.push({ role: "system", content: String(system) });
     messages.push({ role: "user", content: cleanPrompt });
 
+    const body = {
+      model,
+      stream: false,
+      format: "json",
+      messages,
+    };
+    if (options && typeof options === "object") {
+      body.options = options;
+    }
+
     const t0 = Date.now();
     try {
       const res = await requestJson(`${ollamaUrl}/api/chat`, {
         method: "POST",
-        body: {
-          model,
-          stream: false,
-          format: "json",
-          messages,
-        },
+        body,
         timeoutMs,
       });
       const latencyMs = Date.now() - t0;

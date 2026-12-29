@@ -17,6 +17,11 @@
     recChunks: [],
     recBlob: null,
     recording: false,
+    graphData: null,
+    graphResolved: null,
+    graphAudit: null,
+    selectedGraphNodeId: "",
+    graphFedResults: [],
   };
 
   const $ = (id) => document.getElementById(id);
@@ -99,25 +104,38 @@
       $("thumbnail-img").removeAttribute("src");
       $("timeline-strip").innerHTML = "";
     } else {
+      const completeBuilds = p.builds.filter((b) => b.hasVideo);
       if (!state.currentRevision || !p.builds.some((b) => b.revision === state.currentRevision)) {
-        state.currentRevision = p.builds[0].revision;
+        state.currentRevision = (completeBuilds[0] || p.builds[0]).revision;
       }
       revSel.innerHTML = p.builds
         .map((b) => {
           const selected = b.revision === state.currentRevision ? " selected" : "";
-          return `<option value="${esc(b.revision)}"${selected}>${esc(b.revision)} (${esc(b.quality || "draft")} · ${esc(String(b.durationSec || 0))}s)</option>`;
+          const suffix = b.hasVideo ? `${b.durationSec || 0}s` : "incomplete";
+          return `<option value="${esc(b.revision)}"${selected}>${esc(b.revision)} (${esc(b.quality || "draft")} · ${esc(String(suffix))})</option>`;
         })
         .join("");
 
+      const activeBuild = p.builds.find((b) => b.revision === state.currentRevision) || p.builds[0];
       const base = `./api/projects/${encodeURIComponent(p.id)}/builds/${encodeURIComponent(state.currentRevision)}`;
       const bust = `?t=${Date.now()}`;
-      video.hidden = false;
-      empty.hidden = true;
-      video.poster = `${base}/thumbnail.png${bust}`;
-      video.src = `${base}/video.mp4${bust}`;
-      video.load();
-      $("contact-sheet-img").src = `${base}/contact-sheet.png${bust}`;
-      $("thumbnail-img").src = `${base}/thumbnail.png${bust}`;
+      if (activeBuild && activeBuild.hasVideo) {
+        video.hidden = false;
+        empty.hidden = true;
+        video.poster = `${base}/thumbnail.png${bust}`;
+        video.src = `${base}/video.mp4${bust}`;
+        video.load();
+        $("contact-sheet-img").src = `${base}/contact-sheet.png${bust}`;
+        $("thumbnail-img").src = `${base}/thumbnail.png${bust}`;
+      } else {
+        video.removeAttribute("src");
+        video.removeAttribute("poster");
+        video.load();
+        video.hidden = true;
+        empty.hidden = false;
+        $("contact-sheet-img").removeAttribute("src");
+        $("thumbnail-img").removeAttribute("src");
+      }
       renderTimeline();
     }
 
@@ -125,6 +143,8 @@
     renderFeedbackList();
     renderScenesList();
     loadAuditReport().catch(() => {});
+    loadQaReport().catch(() => {});
+    loadVideoGraph().catch(() => {});
   }
 
   function renderAuditReport(report) {
@@ -177,6 +197,386 @@
       .join("");
   }
 
+  function renderQaReport(report) {
+    const pill = $("qa-verdict-pill");
+    const summary = $("qa-metrics-summary");
+    const list = $("qa-findings-list");
+    const grid = $("qa-samples-grid");
+    if (!pill || !summary || !list || !grid) return;
+    if (!report) {
+      pill.textContent = "Not sampled yet";
+      pill.className = "pill";
+      summary.textContent = "Run Random QA to spot-check frames, motion, audio & sync across the finished video.";
+      list.innerHTML = "";
+      grid.innerHTML = "";
+      return;
+    }
+    const verdict = String(report.verdict || (report.passed ? "pass" : "needs-revision")).toUpperCase();
+    pill.textContent = `${verdict} · ${report.score}/100 (${report.grade || "-"})`;
+    pill.className = report.passed ? "pill ok" : "pill warn";
+    summary.textContent = `Sampled ${report.sampleCount || 0} timestamps (seed ${report.seed || "-"}) · ${report.failCount || 0} fail, ${report.warnCount || 0} warn`;
+
+    const findings = Array.isArray(report.findings) ? report.findings : [];
+    list.innerHTML = findings.length
+      ? findings
+          .map((f) => {
+            const cls = f.severity === "fail" ? "audit-check sev-fail" : "audit-check sev-warn";
+            return `<div class="${cls}">
+              <span><strong>[${esc(String(f.severity || "warn").toUpperCase())} · ${esc(f.category || "qa")}]</strong> @ ${esc(fmtTime(f.timestampSec || 0))} ${esc(f.message)}</span>
+              <span class="pill">${esc(f.sceneId || "global")}</span>
+            </div>`;
+          })
+          .join("")
+      : `<div class="mini-item">All ${esc(String(report.sampleCount || 0))} random video samples passed frame, motion, audio, and sync spot-checks.</div>`;
+
+    const samples = Array.isArray(report.samples) ? report.samples : [];
+    const projId = state.currentProject ? state.currentProject.id : report.projectId;
+    const rev = report.revision || state.currentRevision;
+    const issueSampleIds = new Set(findings.map((f) => f.sampleId).filter(Boolean));
+    grid.innerHTML = samples
+      .map((s) => {
+        const hasIssue = issueSampleIds.has(s.id);
+        const frameFile = s.frameFile || `${s.id}.png`;
+        const imgUrl =
+          projId && rev && frameFile
+            ? `./api/projects/${encodeURIComponent(projId)}/builds/${encodeURIComponent(rev)}/qa-samples/${encodeURIComponent(frameFile)}`
+            : "";
+        const spoken = s.spokenContext || s.narration || "(no spoken text)";
+        return `<div class="qa-sample-card${hasIssue ? " has-issue" : ""}">
+          ${imgUrl ? `<img class="qa-sample-img" src="${esc(imgUrl)}" alt="${esc(`Sample ${s.id} at ${fmtTime(s.timestampSec)}`)}" />` : ""}
+          <div class="qa-sample-meta">
+            <button type="button" class="btn seek-btn" data-seek="${esc(String(s.timestampSec))}">@ ${esc(fmtTime(s.timestampSec))} · ${esc(s.sceneId || "global")}</button>
+            <span class="pill">${esc(s.visualType || "video")}</span>
+          </div>
+          <div class="qa-sample-metrics">
+            <span class="pill">Luma ${esc(String(s.meanLuma ?? "-"))}</span>
+            <span class="pill">Mot ${esc(String(s.motionMeanDiff ?? "-"))}</span>
+            <span class="pill">${esc(String(s.rmsDb ?? "-"))} dB</span>
+          </div>
+          <div class="qa-sample-context">${esc(String(spoken).slice(0, 120))}</div>
+        </div>`;
+      })
+      .join("");
+  }
+
+  async function loadQaReport() {
+    const p = state.currentProject;
+    if (!p) return renderQaReport(null);
+    const q = state.currentRevision ? `?revision=${encodeURIComponent(state.currentRevision)}` : "";
+    const out = await api(`/api/projects/${encodeURIComponent(p.id)}/qa${q}`);
+    renderQaReport(out.qa || null);
+  }
+
+  async function loadVideoGraph() {
+    if (!state.currentProject) {
+      state.graphData = null;
+      state.graphResolved = null;
+      state.graphAudit = null;
+      renderVideoGraph();
+      return;
+    }
+    const out = await api(`/api/projects/${encodeURIComponent(state.currentProject.id)}/graph`);
+    state.graphData = out.graph || null;
+    state.graphResolved = out.resolved || null;
+    state.graphAudit = out.audit || null;
+    const nodes = (state.graphData && state.graphData.nodes) || [];
+    if (!state.selectedGraphNodeId || !nodes.some((n) => n.id === state.selectedGraphNodeId)) {
+      state.selectedGraphNodeId = nodes[0] ? nodes[0].id : "";
+    }
+    renderVideoGraph();
+  }
+
+  async function saveVideoGraph(nextGraph = state.graphData) {
+    if (!state.currentProject || !nextGraph) return;
+    const out = await api(`/api/projects/${encodeURIComponent(state.currentProject.id)}/graph`, {
+      method: "PUT",
+      body: JSON.stringify(nextGraph),
+    });
+    state.graphData = out.graph;
+    state.graphResolved = out.resolved;
+    state.graphAudit = out.audit;
+    renderVideoGraph();
+    showToast(`Saved Story Graph (${out.audit ? out.audit.score : 0}/100)`);
+  }
+
+  async function rebuildVideoGraph() {
+    if (!state.currentProject) return;
+    const out = await api(`/api/projects/${encodeURIComponent(state.currentProject.id)}/graph/rebuild`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    state.graphData = out.graph;
+    state.graphResolved = out.resolved;
+    state.graphAudit = out.audit;
+    const nodes = (state.graphData && state.graphData.nodes) || [];
+    if (!nodes.some((n) => n.id === state.selectedGraphNodeId)) {
+      state.selectedGraphNodeId = nodes[0] ? nodes[0].id : "";
+    }
+    renderVideoGraph();
+    showToast("Refreshed Story Graph from storyboard");
+  }
+
+  async function searchFederation(query) {
+    const out = await api(`/api/graph/federation/search?q=${encodeURIComponent(query || "")}`);
+    state.graphFedResults = out.nodes || [];
+    renderGraphFederation();
+  }
+
+  function renderGraphFederation() {
+    const g = state.graphData;
+    const links = (g && g.federation && g.federation.links) || [];
+    $("graph-fed-links").innerHTML = links.length
+      ? links
+          .map(
+            (l) => `<span class="graph-fed-pill" title="${esc(l.targetNodeId)}">
+              <span>${esc(l.targetLabel || l.targetNodeId)} (${esc(l.edgeType || "FEDERATES_WITH")})</span>
+              <button type="button" class="graph-fed-unlink" data-unlink-target="${esc(l.targetNodeId)}" aria-label="Unlink ${esc(l.targetLabel || l.targetNodeId)}">×</button>
+            </span>`
+          )
+          .join("")
+      : `<span class="muted-label">No main-graph links yet — search below to link Pocket Cloud entities.</span>`;
+
+    const hits = state.graphFedResults || [];
+    $("graph-fed-results").innerHTML = hits
+      .map(
+        (h) => `<div class="graph-fed-hit">
+          <span><strong>${esc(h.label || h.id)}</strong> <span class="muted-label">${esc(h.id)} (${esc(h.type)})</span></span>
+          <button type="button" class="btn" data-link-id="${esc(h.id)}" data-link-label="${esc(h.label || h.id)}" data-link-type="${esc(h.type || "entity")}">+ Link</button>
+        </div>`
+      )
+      .join("");
+  }
+
+  function renderGraphSvg() {
+    const wrap = $("graph-svg-wrap");
+    const g = state.graphData;
+    const nodes = (g && g.nodes) || [];
+    const edges = (g && g.edges) || [];
+    if (!nodes.length) {
+      wrap.innerHTML = `<div class="empty-stage">Story graph has no nodes yet. Click Auto-Refresh Graph to derive nodes from storyboard scenes.</div>`;
+      return;
+    }
+
+    const lanes = [
+      { title: "Spoken Cues", x: 14, match: (t) => t === "cue" },
+      { title: "Actors & Zones", x: 212, match: (t) => t === "actor" || t === "zone" },
+      { title: "Actions & Props", x: 410, match: (t) => t === "action" || t === "prop" },
+      { title: "SFX & Facts", x: 608, match: (t) => t === "sfx" || t === "fact" },
+    ];
+    const buckets = [[], [], [], []];
+    for (const n of nodes) {
+      const idx = lanes.findIndex((l) => l.match(n.type));
+      buckets[idx >= 0 ? idx : 3].push(n);
+    }
+
+    const nodeW = 172;
+    const nodeH = 46;
+    const rowGap = 14;
+    const topY = 44;
+    const maxRows = Math.max(1, ...buckets.map((b) => b.length));
+    const svgH = Math.max(260, topY + maxRows * (nodeH + rowGap) + 18);
+
+    const pos = new Map();
+    buckets.forEach((list, colIdx) => {
+      const lx = lanes[colIdx].x + 8;
+      list.forEach((n, rowIdx) => {
+        pos.set(n.id, {
+          x: lx,
+          y: topY + rowIdx * (nodeH + rowGap),
+          cx: lx + nodeW / 2,
+          cy: topY + rowIdx * (nodeH + rowGap) + nodeH / 2,
+        });
+      });
+    });
+
+    const sel = state.selectedGraphNodeId;
+    const neighbors = new Set(sel ? [sel] : []);
+    if (sel) {
+      for (const e of edges) {
+        if (e.from === sel) neighbors.add(e.to);
+        if (e.to === sel) neighbors.add(e.from);
+      }
+    }
+
+    const laneSvg = lanes
+      .map(
+        (l) =>
+          `<rect class="graph-lane-bg" x="${l.x}" y="8" width="188" height="${svgH - 16}" rx="8" />` +
+          `<text class="graph-lane-title" x="${l.x + 10}" y="28">${esc(l.title)}</text>`
+      )
+      .join("");
+
+    const edgeSvg = edges
+      .map((e) => {
+        const a = pos.get(e.from);
+        const b = pos.get(e.to);
+        if (!a || !b) return "";
+        const isRel = !sel || e.from === sel || e.to === sel;
+        const cls = `graph-edge${sel ? (e.from === sel || e.to === sel ? " active" : " dimmed") : ""}`;
+        const x1 = a.x <= b.x ? a.x + nodeW : a.x;
+        const x2 = a.x <= b.x ? b.x : b.x + nodeW;
+        const mx = (x1 + x2) / 2;
+        const d = `M ${x1} ${a.cy} C ${mx} ${a.cy}, ${mx} ${b.cy}, ${x2} ${b.cy}`;
+        const lbl = isRel && sel ? `<text class="graph-edge-label" x="${mx - 22}" y="${(a.cy + b.cy) / 2 - 4}">${esc(e.type)}</text>` : "";
+        return `<path class="${cls}" d="${d}"><title>${esc(`${e.from} -[${e.type}]-> ${e.to}`)}</title></path>${lbl}`;
+      })
+      .join("");
+
+    const resNodes = (state.graphResolved && state.graphResolved.resolvedNodes) || {};
+    const nodeSvg = nodes
+      .map((n) => {
+        const p = pos.get(n.id);
+        if (!p) return "";
+        const t = resNodes[n.id];
+        const timeStr = t && Number.isFinite(t.globalSec) ? ` · ${t.globalSec.toFixed(1)}s` : "";
+        const titleTxt = n.label.length > 22 ? `${n.label.slice(0, 21)}…` : n.label;
+        const subTxt = `${n.sceneId || "*"}${timeStr}`;
+        const isSel = n.id === sel;
+        const isDim = Boolean(sel && !neighbors.has(n.id));
+        const cls = `graph-node graph-node-${esc(n.type)}${isSel ? " selected" : ""}${isDim ? " dimmed" : ""}`;
+        return `<g class="${cls}" data-node-id="${esc(n.id)}">
+          <rect x="${p.x}" y="${p.y}" width="${nodeW}" height="${nodeH}" />
+          <text class="graph-node-title" x="${p.x + 10}" y="${p.y + 19}">${esc(titleTxt)}</text>
+          <text class="graph-node-sub" x="${p.x + 10}" y="${p.y + 35}">${esc(subTxt.slice(0, 26))}</text>
+        </g>`;
+      })
+      .join("");
+
+    wrap.innerHTML = `<svg class="graph-svg" viewBox="0 0 810 ${esc(svgH)}" role="img" aria-label="Per-video federated Story Knowledge Graph">${[laneSvg, edgeSvg, nodeSvg].join("")}</svg>`;
+  }
+
+  function renderGraphInspector() {
+    const box = $("graph-inspector");
+    const g = state.graphData;
+    const nodes = (g && g.nodes) || [];
+    const edges = (g && g.edges) || [];
+    const node = nodes.find((n) => n.id === state.selectedGraphNodeId);
+    if (!node) {
+      box.innerHTML = `<h3>Node &amp; Edge Inspector</h3><p class="muted-label">Click any node in the Story Graph above to inspect timing, properties, and connections.</p>`;
+      return;
+    }
+
+    const resInfo = state.graphResolved && state.graphResolved.resolvedNodes ? state.graphResolved.resolvedNodes[node.id] : null;
+    const timingHtml =
+      resInfo && Number.isFinite(resInfo.globalSec)
+        ? `<div class="graph-toolbar">
+             <span class="pill ok">Global ${esc(resInfo.globalSec.toFixed(2))}s · Scene ${esc(resInfo.localSec.toFixed(2))}s (${esc(resInfo.matched ? "Whisper locked" : "Fallback")})</span>
+             <button id="graph-jump-btn" class="btn btn-sky" type="button" data-sec="${esc(String(resInfo.globalSec))}">▶ Jump to Moment</button>
+           </div>`
+        : "";
+
+    const attrs = node.attrs || {};
+    let extraField = "";
+    if (node.type === "cue") {
+      extraField = `<div class="graph-form-row">
+        <label for="graph-edit-keyword">Spoken Keyword Trigger</label>
+        <input id="graph-edit-keyword" type="text" value="${esc(attrs.keyword || "")}" />
+      </div>`;
+    } else if (node.type === "action") {
+      extraField = `<div class="graph-form-row">
+        <label for="graph-edit-prog">Fallback Beat (0–1)</label>
+        <input id="graph-edit-prog" type="number" step="0.05" min="0" max="1" value="${esc(String(attrs.defaultProg !== undefined ? attrs.defaultProg : 0.5))}" />
+      </div>`;
+    } else if (node.type === "sfx") {
+      const snd = attrs.sound || "pop";
+      extraField = `<div class="graph-form-row">
+        <label for="graph-edit-sound">SFX Sound &amp; Gain (dB)</label>
+        <div class="graph-fed-row">
+          <select id="graph-edit-sound" aria-label="SFX sound type">
+            ${["pop", "whoosh", "chime", "click", "hop", "hum"].map((s) => `<option value="${s}"${s === snd ? " selected" : ""}>${s}</option>`).join("")}
+          </select>
+          <input id="graph-edit-gain" type="number" step="1" min="-36" max="0" value="${esc(String(attrs.gainDb !== undefined ? attrs.gainDb : -18))}" aria-label="SFX gain dB" />
+        </div>
+      </div>`;
+    }
+
+    const relEdges = edges.filter((e) => e.from === node.id || e.to === node.id);
+    const edgeItems = relEdges.length
+      ? relEdges
+          .map(
+            (e) => `<div class="graph-edge-item">
+              <span>${esc(e.from)} <strong>-[${esc(e.type)}]-&gt;</strong> ${esc(e.to)}</span>
+              <button type="button" class="graph-fed-unlink" data-del-edge="${esc(`${e.from}|${e.type}|${e.to}`)}" aria-label="Remove edge">×</button>
+            </div>`
+          )
+          .join("")
+      : `<div class="muted-label">No relationships wired to this node yet.</div>`;
+
+    const otherNodes = nodes.filter((n) => n.id !== node.id);
+    const edgeOptList = ["TRIGGERS", "ACTS_ON", "PLAYS_SFX", "MENTIONS", "CAUSES", "OCCUPIES_ZONE", "APPEARS_IN"].map(
+      (et) => `<option value="${et}">${et}</option>`
+    );
+    const targetOptList = otherNodes.map((n) => `<option value="${esc(n.id)}">[${esc(n.type)}] ${esc(n.label)}</option>`);
+
+    box.innerHTML = `
+      <h3>${esc(node.type.toUpperCase())}: ${esc(node.id)}</h3>
+      ${timingHtml}
+      <div class="graph-form-grid">
+        <div class="graph-form-row">
+          <label for="graph-edit-label">Display Label</label>
+          <input id="graph-edit-label" type="text" value="${esc(node.label)}" />
+        </div>
+        ${[extraField].join("")}
+      </div>
+      <div class="scene-actions-row">
+        <button id="graph-node-save-btn" class="btn btn-sky" type="button">Apply &amp; Save Node</button>
+      </div>
+      <div class="graph-edge-list">${edgeItems}</div>
+      <div class="graph-fed-row">
+        <select id="graph-new-edge-type" aria-label="New edge type">${edgeOptList.join("")}</select>
+        <select id="graph-new-edge-to" aria-label="New edge target node">${targetOptList.join("")}</select>
+        <button id="graph-add-edge-btn" class="btn" type="button">+ Link</button>
+      </div>
+    `;
+  }
+
+  function renderGraphAudit() {
+    const list = $("graph-audit-list");
+    const a = state.graphAudit;
+    if (!a) {
+      list.innerHTML = `<div class="muted-label">No graph audit loaded yet.</div>`;
+      return;
+    }
+    const checks = a.checks || [];
+    list.innerHTML = checks.length
+      ? checks
+          .map(
+            (c) => `<div class="audit-check ${esc(c.severity)}">
+              <div class="audit-check-head">
+                <span class="pill ${c.severity === "fail" ? "fail" : "warn"}">${esc(c.severity.toUpperCase())} · ${esc(c.scope || "graph")}</span>
+                <span class="muted-label">${esc(c.category || "")}</span>
+              </div>
+              <div>${esc(c.message)}</div>
+            </div>`
+          )
+          .join("")
+      : `<div class="audit-check"><div class="audit-check-head"><span class="pill ok">PASS</span><span>100% Coherent</span></div><div>Every spoken cue, actor, action, prop, SFX event, and Pocket Cloud link interrelates cleanly.</div></div>`;
+  }
+
+  function renderVideoGraph() {
+    const g = state.graphData;
+    const a = state.graphAudit;
+    const pill = $("graph-score-pill");
+    if (!g || !a) {
+      pill.textContent = "Graph: —";
+      pill.className = "pill";
+      $("graph-stats-label").textContent = "Select a project to inspect how spoken cues, characters, actions, props, and SFX interrelate.";
+      renderGraphFederation();
+      renderGraphSvg();
+      renderGraphInspector();
+      renderGraphAudit();
+      return;
+    }
+    pill.textContent = `Coherence ${a.score}/100`;
+    pill.className = `pill ${a.passed ? "ok" : a.failCount > 0 ? "fail" : "warn"}`;
+    const st = a.stats || {};
+    $("graph-stats-label").textContent = `${st.nodeCount || 0} nodes · ${st.edgeCount || 0} edges · ${st.sfxEventCount || 0} synced SFX · ${st.federationCount || 0} KG link${st.federationCount === 1 ? "" : "s"}`;
+    renderGraphFederation();
+    renderGraphSvg();
+    renderGraphInspector();
+    renderGraphAudit();
+  }
+
   async function loadAuditReport() {
     const p = state.currentProject;
     if (!p) return renderAuditReport(null);
@@ -219,6 +619,7 @@
           <div class="fb-meta">
             <button type="button" class="btn seek-btn" data-seek="${esc(String(f.timestampSec))}">@ ${esc(fmtTime(f.timestampSec))} · ${esc(f.sceneId || "global")}</button>
             <div>
+              ${f.source === "qa-agent" ? `<span class="pill qa-pill">QA</span>` : ""}
               <span class="pill">${esc(f.status)}</span>
               <button type="button" class="btn del-fb-btn" data-id="${esc(f.id)}">✕</button>
             </div>
@@ -458,12 +859,139 @@
         const tab = btn.dataset.tab;
         document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
         $("view-player").hidden = tab !== "player";
+        if ($("view-pipeline")) $("view-pipeline").hidden = tab !== "pipeline";
         $("view-contact").hidden = tab !== "contact";
         $("view-thumb").hidden = tab !== "thumb";
         $("view-audit").hidden = tab !== "audit";
+        $("view-graph").hidden = tab !== "graph";
         $("view-storyboard").hidden = tab !== "storyboard";
-        if (tab === "audit") loadAuditReport().catch(() => {});
+        if (tab === "pipeline") loadPipelineDashboard().catch(() => {});
+        if (tab === "audit") {
+          loadAuditReport().catch(() => {});
+          loadQaReport().catch(() => {});
+        }
+        if (tab === "graph") loadVideoGraph().catch(() => {});
       });
+    });
+
+    $("graph-rebuild-btn").addEventListener("click", () => rebuildVideoGraph().catch((e) => showToast(e.message)));
+    $("graph-save-btn").addEventListener("click", () => saveVideoGraph().catch((e) => showToast(e.message)));
+    $("graph-fed-search-btn").addEventListener("click", () => searchFederation($("graph-fed-search").value).catch((e) => showToast(e.message)));
+    $("graph-fed-search").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        searchFederation($("graph-fed-search").value).catch((err) => showToast(err.message));
+      }
+    });
+
+    $("graph-fed-links").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-unlink-target]");
+      if (!btn || !state.graphData) return;
+      const targetId = btn.dataset.unlinkTarget;
+      const links = ((state.graphData.federation && state.graphData.federation.links) || []).filter(
+        (l) => l.targetNodeId !== targetId
+      );
+      state.graphData.federation = { ...(state.graphData.federation || {}), links };
+      saveVideoGraph().catch((err) => showToast(err.message));
+    });
+
+    $("graph-fed-results").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-link-id]");
+      if (!btn || !state.graphData) return;
+      const targetNodeId = btn.dataset.linkId;
+      const targetLabel = btn.dataset.linkLabel || targetNodeId;
+      const targetType = btn.dataset.linkType || "entity";
+      const existing = (state.graphData.federation && state.graphData.federation.links) || [];
+      if (!existing.some((l) => l.targetNodeId === targetNodeId)) {
+        existing.push({
+          localNodeId: `project:${state.graphData.projectId}`,
+          targetNodeId,
+          targetLabel,
+          targetType,
+          edgeType: "FEDERATES_WITH",
+        });
+      }
+      state.graphData.federation = { ...(state.graphData.federation || {}), links: existing };
+      saveVideoGraph().catch((err) => showToast(err.message));
+    });
+
+    $("graph-svg-wrap").addEventListener("click", (e) => {
+      const g = e.target.closest("[data-node-id]");
+      if (!g) return;
+      state.selectedGraphNodeId = g.dataset.nodeId;
+      renderGraphSvg();
+      renderGraphInspector();
+    });
+
+    $("graph-inspector").addEventListener("click", (e) => {
+      const jumpBtn = e.target.closest("#graph-jump-btn");
+      if (jumpBtn) {
+        const sec = parseFloat(jumpBtn.dataset.sec || "0");
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === "player"));
+        $("view-player").hidden = false;
+        if ($("view-pipeline")) $("view-pipeline").hidden = true;
+        $("view-contact").hidden = true;
+        $("view-thumb").hidden = true;
+        $("view-audit").hidden = true;
+        $("view-graph").hidden = true;
+        $("view-storyboard").hidden = true;
+        const vid = $("video-player");
+        if (Number.isFinite(sec)) {
+          vid.currentTime = Math.max(0, sec);
+          vid.play().catch(() => {});
+        }
+        return;
+      }
+
+      const saveNodeBtn = e.target.closest("#graph-node-save-btn");
+      if (saveNodeBtn && state.graphData) {
+        const node = (state.graphData.nodes || []).find((n) => n.id === state.selectedGraphNodeId);
+        if (!node) return;
+        const labelEl = $("graph-edit-label");
+        if (labelEl && labelEl.value.trim()) node.label = labelEl.value.trim();
+        node.attrs = node.attrs || {};
+        const kwEl = $("graph-edit-keyword");
+        if (kwEl) node.attrs.keyword = kwEl.value.trim();
+        const progEl = $("graph-edit-prog");
+        if (progEl && progEl.value !== "") {
+          const pv = Number(progEl.value);
+          if (Number.isFinite(pv)) node.attrs.defaultProg = Math.min(1, Math.max(0, pv));
+        }
+        const sndEl = $("graph-edit-sound");
+        if (sndEl) node.attrs.sound = sndEl.value;
+        const gainEl = $("graph-edit-gain");
+        if (gainEl && gainEl.value !== "") {
+          const gv = Number(gainEl.value);
+          if (Number.isFinite(gv)) node.attrs.gainDb = gv;
+        }
+        saveVideoGraph().catch((err) => showToast(err.message));
+        return;
+      }
+
+      const addEdgeBtn = e.target.closest("#graph-add-edge-btn");
+      if (addEdgeBtn && state.graphData) {
+        const typeEl = $("graph-new-edge-type");
+        const toEl = $("graph-new-edge-to");
+        const fromId = state.selectedGraphNodeId;
+        const toId = toEl ? toEl.value : "";
+        const edgeType = typeEl ? typeEl.value : "MENTIONS";
+        if (!fromId || !toId || fromId === toId) return;
+        state.graphData.edges = state.graphData.edges || [];
+        if (!state.graphData.edges.some((ed) => ed.from === fromId && ed.to === toId && ed.type === edgeType)) {
+          state.graphData.edges.push({ from: fromId, to: toId, type: edgeType });
+        }
+        saveVideoGraph().catch((err) => showToast(err.message));
+        return;
+      }
+
+      const delEdgeBtn = e.target.closest("[data-del-edge]");
+      if (delEdgeBtn && state.graphData) {
+        const [from, type, to] = String(delEdgeBtn.dataset.delEdge || "").split("|");
+        state.graphData.edges = (state.graphData.edges || []).filter(
+          (ed) => !(ed.from === from && ed.type === type && ed.to === to)
+        );
+        saveVideoGraph().catch((err) => showToast(err.message));
+      }
     });
 
     $("run-audit-btn").addEventListener("click", async () => {
@@ -482,6 +1010,56 @@
         showToast(`Audit failed: ${err.message}`);
       } finally {
         btn.disabled = false;
+      }
+    });
+
+    async function triggerRandomQa({ launchAgent = false } = {}) {
+      if (!state.currentProject) return;
+      const btn = launchAgent ? $("run-qa-agent-btn") : $("run-qa-btn");
+      btn.disabled = true;
+      try {
+        showToast(launchAgent ? "Sampling video & launching AI QA Agent…" : "Running random-sampling QA…");
+        const out = await api(`/api/projects/${encodeURIComponent(state.currentProject.id)}/qa`, {
+          method: "POST",
+          body: JSON.stringify({
+            revision: state.currentRevision || undefined,
+            pipeFeedback: true,
+            launchAgent,
+          }),
+        });
+        renderQaReport(out.qa);
+        await loadProject(state.currentProject.id);
+        const pipedLen = (out.pipedNotes || []).length;
+        showToast(
+          `QA: ${out.qa.score}/100 (${out.qa.verdict})${pipedLen ? ` · ${pipedLen} note(s) piped` : ""}`
+        );
+        if (out.agyQaRun && out.agyQaRun.runId) {
+          streamAgyRun(out.agyQaRun.runId);
+        }
+      } catch (err) {
+        showToast(`QA failed: ${err.message}`);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    $("run-qa-btn").addEventListener("click", () => triggerRandomQa({ launchAgent: false }));
+    $("run-qa-agent-btn").addEventListener("click", () => triggerRandomQa({ launchAgent: true }));
+
+    $("qa-samples-grid").addEventListener("click", (e) => {
+      const seek = e.target.closest(".seek-btn");
+      if (!seek) return;
+      const sec = parseFloat(seek.dataset.seek || "0");
+      document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === "player"));
+      $("view-player").hidden = false;
+      $("view-contact").hidden = true;
+      $("view-thumb").hidden = true;
+      $("view-audit").hidden = true;
+      $("view-graph").hidden = true;
+      $("view-storyboard").hidden = true;
+      if (Number.isFinite(sec)) {
+        video.currentTime = Math.max(0, sec);
+        video.pause();
       }
     });
 
@@ -801,22 +1379,42 @@
     }
 
     async function refreshYouTubeModal() {
-      const st = await api("/api/youtube/status");
+      const selectedAcc = $("yt-account-select").value || "";
+      const q = selectedAcc ? `?accountId=${encodeURIComponent(selectedAcc)}` : "";
+      const st = await api(`/api/youtube/status${q}`);
       const yt = st.youtube || {};
+      const accounts = Array.isArray(yt.accounts) ? yt.accounts : [];
+      const accSelect = $("yt-account-select");
+      if (accounts.length) {
+        const targetId = yt.accountId || yt.defaultAccountId || accounts[0].id;
+        accSelect.innerHTML = accounts
+          .map((a) => {
+            const tags = [];
+            if (a.isDefault) tags.push("Default");
+            tags.push(a.connected ? "Connected" : "Pending OAuth");
+            const label = `${a.label || a.email || a.id}${a.email && a.label !== a.email ? ` <${a.email}>` : ""} (${tags.join(" · ")})`;
+            const sel = a.id === targetId ? " selected" : "";
+            return `<option value="${esc(a.id)}"${sel}>${esc(label)}</option>`;
+          })
+          .join("");
+      } else {
+        accSelect.innerHTML = `<option value="">No YouTube accounts configured yet</option>`;
+      }
+
       if (yt.connected) {
         stopYtPoll();
-        $("yt-status-box").textContent = `Connected to YouTube channel: ${yt.channelTitle || yt.channelId || "Authorized"}`;
-        $("yt-connect-section").hidden = true;
+        const chName = yt.channelTitle || yt.accountLabel || yt.accountEmail || yt.channelId || "Authorized";
+        $("yt-status-box").textContent = `Connected channel: ${chName}${yt.defaultAccountId === yt.accountId ? " (Default)" : ""}`;
         $("yt-auth-step").hidden = true;
-        return;
-      }
-      if (yt.hasClientCredentials) {
+      } else if (yt.accountId && yt.accountEmail) {
+        $("yt-status-box").textContent = `Selected account '${yt.accountEmail}' is set as pending OAuth — click Connect / Authorize YouTube Account below.`;
+      } else if (yt.hasClientCredentials) {
         $("yt-status-box").textContent =
-          `Detected Waymark Google OAuth client (${yt.discoveredSource || "local"}) — click Connect YouTube Channel once to authorize (${yt.recommendedRedirectUri || "http://localhost:3000/auth/callback"}).`;
+          `Detected Google OAuth client (${yt.discoveredSource || "local"}) — enter an optional email hint and click Connect / Authorize (${yt.recommendedRedirectUri || "http://localhost:3000/auth/callback"}).`;
       } else {
         $("yt-status-box").textContent = "Not connected to YouTube Data API v3 yet. Enter Google OAuth credentials below.";
       }
-      $("yt-connect-section").hidden = false;
+
       if (yt.pendingAuth && yt.pendingAuth.active && yt.pendingAuth.authUrl) {
         $("yt-auth-link").href = yt.pendingAuth.authUrl;
         $("yt-auth-step").hidden = false;
@@ -827,7 +1425,53 @@
 
     $("youtube-btn").addEventListener("click", async () => {
       $("youtube-modal").showModal();
-      await refreshYouTubeModal();
+      await Promise.all([refreshYouTubeModal(), refreshBrandLoopForm()]);
+    });
+    async function refreshBrandLoopForm() {
+      try {
+        const res = await api("/api/config/brand");
+        const b = (res && res.brand) || {};
+        $("brand-github-handle").value = b.githubHandle || "";
+        $("brand-repo-url").value = b.defaultRepoUrl || b.repoUrl || "";
+        $("brand-spoken-handle").value = b.spokenHandle || "";
+      } catch {}
+    }
+    $("brand-save-btn").addEventListener("click", async () => {
+      try {
+        const githubHandle = $("brand-github-handle").value.trim();
+        const defaultRepoUrl = $("brand-repo-url").value.trim();
+        const spokenHandle = $("brand-spoken-handle").value.trim();
+        const res = await api("/api/config/brand", {
+          method: "PUT",
+          body: JSON.stringify({ githubHandle, defaultRepoUrl, spokenHandle }),
+        });
+        const saved = (res && res.brand) || {};
+        if (saved.githubHandle && saved.spokenHandle && saved.spokenHandle !== saved.githubHandle) {
+          const p = await api("/api/pronunciation");
+          const map = { ...(p.pronunciation || {}), [saved.githubHandle]: saved.spokenHandle, "github.com": "github dot com" };
+          await api("/api/pronunciation", { method: "PUT", body: JSON.stringify({ pronunciation: map }) });
+        }
+        showToast(`Saved closing-loop GitHub CTA (${saved.displayHandle || saved.displayRepoUrl || "updated"})`);
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+    $("yt-account-select").addEventListener("change", () => {
+      refreshYouTubeModal().catch(() => {});
+    });
+    $("yt-set-default-btn").addEventListener("click", async () => {
+      const accountId = $("yt-account-select").value;
+      if (!accountId) return showToast("Select a YouTube account first");
+      try {
+        await api("/api/youtube/accounts/default", {
+          method: "POST",
+          body: JSON.stringify({ accountId }),
+        });
+        showToast(`Default YouTube channel set to '${accountId}'`);
+        await refreshYouTubeModal();
+      } catch (err) {
+        showToast(err.message);
+      }
     });
     $("close-youtube-modal").addEventListener("click", () => {
       stopYtPoll();
@@ -837,9 +1481,16 @@
 
     $("yt-connect-btn").addEventListener("click", async () => {
       try {
+        const email = $("yt-account-email").value.trim();
+        const label = $("yt-account-label").value.trim();
+        const selectedAccountId = $("yt-account-select").value || "";
         const out = await api("/api/youtube/connect", {
           method: "POST",
           body: JSON.stringify({
+            accountId: email ? "" : selectedAccountId,
+            email,
+            label,
+            setDefault: true,
             clientId: $("yt-client-id").value.trim(),
             clientSecret: $("yt-client-secret").value.trim(),
           }),
@@ -872,10 +1523,15 @@
       try {
         const out = await api("/api/youtube/exchange-code", {
           method: "POST",
-          body: JSON.stringify({ codeOrUrl }),
+          body: JSON.stringify({
+            codeOrUrl,
+            email: $("yt-account-email").value.trim(),
+            label: $("yt-account-label").value.trim(),
+            setDefault: true,
+          }),
         });
         $("yt-callback-url").value = "";
-        showToast(`Connected YouTube: ${out.channelTitle || "Authorized"}`);
+        showToast(`Connected YouTube: ${out.channelTitle || out.accountId || "Authorized"}`);
         await refreshYouTubeModal();
       } catch (err) {
         showToast(err.message);
@@ -887,6 +1543,7 @@
     $("yt-publish-btn").addEventListener("click", async () => {
       if (!state.currentProject) return;
       const privacyStatus = $("yt-privacy").value;
+      const accountId = $("yt-account-select").value || "";
       const allowPublic = privacyStatus === "public";
       if (allowPublic && !window.confirm("Publish this video directly as PUBLIC on your YouTube channel?")) {
         return;
@@ -906,14 +1563,942 @@
           revision: state.currentRevision,
           privacyStatus,
           allowPublic,
+          accountId,
         }),
       });
-      showToast(`Uploaded ${out.privacyStatus} video: ${out.videoId}`);
+      showToast(`Uploaded ${out.privacyStatus} video to ${out.accountId || "YouTube"}: ${out.videoId}`);
       await loadProject(state.currentProject.id);
+    });
+
+    function renderDailyResearch(items = []) {
+      const box = $("daily-research-list");
+      if (!items.length) {
+        box.innerHTML = `<div class="daily-item">No stories loaded yet. Click Preview Research to pull fresh topics.</div>`;
+        return;
+      }
+      box.innerHTML = items
+        .map(
+          (it) => `<div class="daily-item">
+            <a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${esc(it.title)}</a>
+            <div class="daily-item-meta">${esc(it.source || "Web")}${it.publishedAt ? ` · ${esc(it.publishedAt.slice(0, 10))}` : ""}${it.relevance !== undefined ? ` · score ${esc(String(it.relevance))}` : ""}</div>
+          </div>`
+        )
+        .join("");
+    }
+
+    function renderDailyHistory(history = []) {
+      const box = $("daily-history-list");
+      if (!history.length) {
+        box.innerHTML = `<div class="daily-item">No automated runs yet.</div>`;
+        return;
+      }
+      box.innerHTML = history
+        .map((h) => {
+          const projs = (h.runs || []).map((r) => `${r.format}: ${r.projectId}`).join(" · ");
+          return `<div class="daily-item">
+            <strong>${esc(h.topic || "Daily Slop")}</strong>
+            <div class="daily-item-meta">${esc((h.startedAt || "").slice(0, 16).replace("T", " "))} · ${esc(projs || "queued")}</div>
+          </div>`;
+        })
+        .join("");
+    }
+
+    function readDailyFormPayload() {
+      const formats = [];
+      if ($("daily-fmt-short").checked) formats.push("9:16");
+      if ($("daily-fmt-long").checked) formats.push("16:9");
+      const privacyStatus = $("daily-privacy").value;
+      const sources = $("daily-sources").value
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const voiceVal = $("daily-voice").value || "";
+      const [voiceMode, voiceId] = voiceVal.includes(":") ? voiceVal.split(":", 2) : ["cloned", voiceVal];
+      return {
+        topic: $("daily-topic").value.trim(),
+        formats: formats.length ? formats : ["9:16"],
+        accountId: $("daily-account").value || "",
+        privacyStatus,
+        allowPublic: privacyStatus === "public",
+        autoPublish: $("daily-auto-publish").checked,
+        voiceMode: voiceMode || "cloned",
+        voiceId: voiceId || "",
+        shortVisualEngine: $("daily-short-engine") ? $("daily-short-engine").value : "hybrid-local-paper",
+        pairedTrainingLoop: $("daily-paired-loop") ? $("daily-paired-loop").checked : false,
+        challengerVisualEngine: $("daily-challenger-engine") ? $("daily-challenger-engine").value : "auto",
+        publishChallenger: $("daily-publish-challenger") ? $("daily-publish-challenger").checked : false,
+        sources,
+      };
+    }
+
+    async function refreshDailyModal() {
+      const [cfgRes, ytRes, voicesRes] = await Promise.all([
+        api("/api/daily/config"),
+        api("/api/youtube/status"),
+        api("/api/voices").catch(() => ({ cloned: [], kokoro: [] })),
+      ]);
+      const cfg = cfgRes.config || {};
+      const yt = ytRes.youtube || {};
+      const accounts = Array.isArray(yt.accounts) ? yt.accounts : [];
+      $("daily-topic").value = cfg.topic || "";
+      $("daily-fmt-short").checked = (cfg.formats || ["9:16", "16:9"]).includes("9:16");
+      $("daily-fmt-long").checked = (cfg.formats || ["9:16", "16:9"]).includes("16:9");
+      $("daily-auto-publish").checked = cfg.autoPublish !== false;
+      $("daily-privacy").value = cfg.privacyStatus || "public";
+      if ($("daily-short-engine")) $("daily-short-engine").value = cfg.shortVisualEngine || "hybrid-local-paper";
+      if ($("daily-paired-loop")) $("daily-paired-loop").checked = Boolean(cfg.pairedTrainingLoop);
+      if ($("daily-challenger-engine")) $("daily-challenger-engine").value = cfg.challengerVisualEngine || "auto";
+      if ($("daily-publish-challenger")) $("daily-publish-challenger").checked = Boolean(cfg.publishChallenger);
+      $("daily-sources").value = (cfg.sources || []).join("\n");
+
+      const targetAcc = cfg.accountId || yt.defaultAccountId || "";
+      $("daily-account").innerHTML = accounts.length
+        ? accounts
+            .map((a) => `<option value="${esc(a.id)}"${a.id === targetAcc ? " selected" : ""}>${esc(a.label || a.email || a.id)}</option>`)
+            .join("")
+        : `<option value="">Default Channel</option>`;
+
+      const voiceOpts = [];
+      for (const v of voicesRes.cloned || []) {
+        voiceOpts.push(`<option value="cloned:${esc(v.id)}">Cloned: ${esc(v.name || v.id)}</option>`);
+      }
+      for (const v of (voicesRes.kokoro || []).slice(0, 8)) {
+        voiceOpts.push(`<option value="kokoro:${esc(v.id)}">Kokoro: ${esc(v.id)}</option>`);
+      }
+      $("daily-voice").innerHTML = voiceOpts.join("") || `<option value="kokoro:am_michael">Kokoro: am_michael</option>`;
+      const currentVoiceVal = `${cfg.voiceMode || "cloned"}:${cfg.voiceId || ""}`;
+      if ([...$("daily-voice").options].some((o) => o.value === currentVoiceVal)) {
+        $("daily-voice").value = currentVoiceVal;
+      }
+
+      renderDailyHistory(cfg.history || []);
+    }
+
+    $("daily-btn").addEventListener("click", async () => {
+      $("daily-modal").showModal();
+      await refreshDailyModal();
+    });
+    $("close-daily-modal").addEventListener("click", () => $("daily-modal").close());
+    $("daily-save-btn").addEventListener("click", async () => {
+      try {
+        const payload = readDailyFormPayload();
+        await api("/api/daily/config", { method: "PUT", body: JSON.stringify(payload) });
+        showToast("Saved Daily Slop pipeline defaults");
+        await refreshDailyModal();
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+    $("daily-research-btn").addEventListener("click", async () => {
+      $("daily-research-btn").disabled = true;
+      try {
+        const payload = readDailyFormPayload();
+        const out = await api("/api/daily/research", {
+          method: "POST",
+          body: JSON.stringify({ topic: payload.topic, sources: payload.sources }),
+        });
+        renderDailyResearch((out.research && out.research.items) || []);
+        showToast(`Fetched ${(out.research && out.research.items && out.research.items.length) || 0} fresh stories`);
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        $("daily-research-btn").disabled = false;
+      }
+    });
+    $("daily-run-btn").addEventListener("click", async () => {
+      const payload = readDailyFormPayload();
+      $("daily-run-btn").disabled = true;
+      try {
+        await api("/api/daily/config", { method: "PUT", body: JSON.stringify(payload) });
+        const out = await api("/api/daily/run", { method: "POST", body: JSON.stringify(payload) });
+        renderDailyResearch((out.research && out.research.items) || []);
+        showToast(`Queued ${(out.run && out.run.runs && out.run.runs.length) || 0} Daily Slop video job(s)`);
+        await Promise.all([loadProjects(), refreshDailyModal()]);
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        $("daily-run-btn").disabled = false;
+      }
+    });
+
+    // GitHub Repo -> YouTube Video & Changelog modal
+    let latestWatchUpdates = {};
+
+    function renderGitHubPreview(data = {}) {
+      const box = $("gh-preview-box");
+      const list = Array.isArray(data.inspections) && data.inspections.length
+        ? data.inspections
+        : data.inspection
+          ? [data.inspection]
+          : [];
+      if (!list.length) {
+        box.innerHTML = `<div class="daily-item">Paste a GitHub repo above and click Inspect Repo to preview README, releases, and diff highlights.</div>`;
+        return;
+      }
+      box.innerHTML = list
+        .map((insp) => {
+          const r = insp.repo || {};
+          const struct = insp.structure || {};
+          const rel = Array.isArray(insp.releases) && insp.releases[0] ? insp.releases[0] : null;
+          const cmp = insp.compare || null;
+          const hi = insp.highlights || {};
+          const cmds = (insp.readme && insp.readme.quickstartCommands) || [];
+          const bullets = [...(hi.breaking || []), ...(hi.features || []), ...(hi.fixes || [])].slice(0, 4);
+          return `<div class="daily-item">
+            <div><a href="${esc(r.url || "#")}" target="_blank" rel="noopener noreferrer"><strong>${esc(r.slug || "repo")}</strong></a> · ★ ${esc(String(r.stars ?? 0))} · ${esc(r.language || "mixed")}${rel ? ` · ${esc(rel.tag)}` : ""}</div>
+            <div class="daily-item-meta">${esc(r.description || "(no description)")}</div>
+            ${struct.topDirs && struct.topDirs.length ? `<div class="daily-item-meta">Dirs: ${esc(struct.topDirs.slice(0, 8).join(", "))}</div>` : ""}
+            ${cmp ? `<div class="daily-item-meta">Diff ${esc(cmp.base)} → ${esc(cmp.head)}: ${esc(String(cmp.totalCommits))} commits, ${esc(String(cmp.filesChanged))} files (+${esc(String(cmp.additions))}/-${esc(String(cmp.deletions))})</div>` : ""}
+            ${bullets.length ? `<div class="daily-item-meta">Highlights: ${esc(bullets.join(" · "))}</div>` : ""}
+            ${cmds.length ? `<pre class="gh-cmd-pre">${esc(cmds.slice(0, 3).join("\n"))}</pre>` : ""}
+          </div>`;
+        })
+        .join("");
+    }
+
+    function renderGitHubWatchlist(watchlist = []) {
+      const box = $("gh-watchlist");
+      if (!watchlist.length) {
+        box.innerHTML = `<div class="daily-item">No watched repos yet. Add a repo above and click + Watch Repo to track releases and commits.</div>`;
+        return;
+      }
+      box.innerHTML = watchlist
+        .map((w) => {
+          const upd = latestWatchUpdates[w.slug];
+          const badge = upd && upd.hasUpdate ? `<span class="gh-badge-new">${esc(upd.reason || "Update")}</span>` : "";
+          const latestMeta = upd
+            ? `Latest: ${upd.latestTag || (upd.latestSha ? upd.latestSha.slice(0, 7) : "—")}${upd.latestCommitMessage ? ` · ${upd.latestCommitMessage.slice(0, 60)}` : ""}`
+            : w.lastSeenTag
+              ? `Last video: ${w.lastSeenTag}`
+              : w.lastSeenSha
+                ? `Last video: ${w.lastSeenSha.slice(0, 7)}`
+                : "Not run yet";
+          return `<div class="daily-item gh-watch-row">
+            <div>
+              <a href="${esc(w.url || "#")}" target="_blank" rel="noopener noreferrer"><strong>${esc(w.slug)}</strong></a>
+              <span class="daily-item-meta">(${esc(w.mode || "changelog")})</span>
+              ${badge}
+              <div class="daily-item-meta">${esc(latestMeta)}</div>
+            </div>
+            <div class="gh-row-actions">
+              <button type="button" class="btn gh-watch-run-btn" data-slug="${esc(w.slug)}" data-mode="changelog">Changelog</button>
+              <button type="button" class="btn gh-watch-run-btn" data-slug="${esc(w.slug)}" data-mode="overview">Explainer</button>
+              <button type="button" class="btn gh-watch-del-btn" data-slug="${esc(w.slug)}">Remove</button>
+            </div>
+          </div>`;
+        })
+        .join("");
+    }
+
+    function renderGitHubHistory(history = []) {
+      const box = $("gh-history-list");
+      if (!history.length) {
+        box.innerHTML = `<div class="daily-item">No GitHub video runs yet.</div>`;
+        return;
+      }
+      box.innerHTML = history
+        .map((h) => {
+          const projs = (h.runs || []).map((r) => `${r.format}: ${r.projectId}`).join(" · ");
+          const repos = (h.repos || []).join(", ") || "repo";
+          return `<div class="daily-item">
+            <strong>${esc(repos)} (${esc(h.mode || "overview")})</strong>
+            <div class="daily-item-meta">${esc((h.startedAt || "").slice(0, 16).replace("T", " "))} · ${esc(projs || "queued")}</div>
+          </div>`;
+        })
+        .join("");
+    }
+
+    function readGitHubFormPayload() {
+      const formats = [];
+      if ($("gh-fmt-long").checked) formats.push("16:9");
+      if ($("gh-fmt-short").checked) formats.push("9:16");
+      const rawRepoText = $("gh-repo-input").value.trim();
+      const lines = rawRepoText
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const privacyStatus = $("gh-privacy").value;
+      const voiceVal = $("gh-voice").value || "";
+      const [voiceMode, voiceId] = voiceVal.includes(":") ? voiceVal.split(":", 2) : ["cloned", voiceVal];
+      const payload = {
+        mode: $("gh-mode").value || "overview",
+        focus: $("gh-focus").value.trim(),
+        fromRef: $("gh-from-ref").value.trim(),
+        toRef: $("gh-to-ref").value.trim(),
+        formats: formats.length ? formats : ["16:9"],
+        accountId: $("gh-account").value || "",
+        privacyStatus,
+        allowPublic: privacyStatus === "public",
+        autoPublish: $("gh-auto-publish").checked,
+        voiceMode: voiceMode || "cloned",
+        voiceId: voiceId || "",
+      };
+      if (lines.length > 1) {
+        payload.repos = lines;
+      } else {
+        payload.repo = lines[0] || "";
+      }
+      return payload;
+    }
+
+    async function refreshGitHubModal() {
+      const [cfgRes, ytRes, voicesRes] = await Promise.all([
+        api("/api/github/config"),
+        api("/api/youtube/status"),
+        api("/api/voices").catch(() => ({ cloned: [], kokoro: [] })),
+      ]);
+      const cfg = cfgRes.config || {};
+      const yt = ytRes.youtube || {};
+      const accounts = Array.isArray(yt.accounts) ? yt.accounts : [];
+
+      $("gh-mode").value = cfg.mode || "overview";
+      $("gh-fmt-long").checked = (cfg.formats || ["16:9"]).includes("16:9");
+      $("gh-fmt-short").checked = (cfg.formats || ["16:9"]).includes("9:16");
+      $("gh-auto-publish").checked = Boolean(cfg.autoPublish);
+      $("gh-privacy").value = cfg.privacyStatus || "unlisted";
+
+      const targetAcc = cfg.accountId || yt.defaultAccountId || "";
+      $("gh-account").innerHTML = accounts.length
+        ? accounts
+            .map((a) => `<option value="${esc(a.id)}"${a.id === targetAcc ? " selected" : ""}>${esc(a.label || a.email || a.id)}</option>`)
+            .join("")
+        : `<option value="">Default Channel</option>`;
+
+      const voiceOpts = [];
+      for (const v of voicesRes.cloned || []) {
+        voiceOpts.push(`<option value="cloned:${esc(v.id)}">Cloned: ${esc(v.name || v.id)}</option>`);
+      }
+      for (const v of (voicesRes.kokoro || []).slice(0, 8)) {
+        voiceOpts.push(`<option value="kokoro:${esc(v.id)}">Kokoro: ${esc(v.id)}</option>`);
+      }
+      $("gh-voice").innerHTML = voiceOpts.join("") || `<option value="kokoro:am_michael">Kokoro: am_michael</option>`;
+      const currentVoiceVal = `${cfg.voiceMode || "cloned"}:${cfg.voiceId || ""}`;
+      if ([...$("gh-voice").options].some((o) => o.value === currentVoiceVal)) {
+        $("gh-voice").value = currentVoiceVal;
+      }
+
+      renderGitHubWatchlist(cfg.watchlist || []);
+      renderGitHubHistory(cfg.history || []);
+    }
+
+    $("github-btn").addEventListener("click", async () => {
+      $("github-modal").showModal();
+      await refreshGitHubModal();
+    });
+    $("close-github-modal").addEventListener("click", () => $("github-modal").close());
+    $("gh-save-btn").addEventListener("click", async () => {
+      try {
+        const payload = readGitHubFormPayload();
+        await api("/api/github/config", { method: "PUT", body: JSON.stringify(payload) });
+        showToast("Saved GitHub Video defaults");
+        await refreshGitHubModal();
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+    $("gh-inspect-btn").addEventListener("click", async () => {
+      $("gh-inspect-btn").disabled = true;
+      try {
+        const payload = readGitHubFormPayload();
+        const out = await api("/api/github/inspect", { method: "POST", body: JSON.stringify(payload) });
+        renderGitHubPreview(out);
+        showToast(`Inspected ${(out.inspections && out.inspections.length) || 1} GitHub repo(s)`);
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        $("gh-inspect-btn").disabled = false;
+      }
+    });
+    $("gh-watch-add-btn").addEventListener("click", async () => {
+      try {
+        const payload = readGitHubFormPayload();
+        const targetRepo = payload.repo || (payload.repos && payload.repos[0]) || "";
+        if (!targetRepo) throw new Error("Enter a GitHub repository first");
+        await api("/api/github/watchlist", {
+          method: "POST",
+          body: JSON.stringify({ repo: targetRepo, mode: payload.mode, focus: payload.focus }),
+        });
+        showToast(`Added ${targetRepo} to Watchlist`);
+        await refreshGitHubModal();
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+    $("gh-watch-check-btn").addEventListener("click", async () => {
+      $("gh-watch-check-btn").disabled = true;
+      try {
+        const out = await api("/api/github/watchlist/check", { method: "POST", body: JSON.stringify({}) });
+        latestWatchUpdates = {};
+        for (const it of out.items || []) {
+          latestWatchUpdates[it.slug] = it;
+        }
+        await refreshGitHubModal();
+        const changed = (out.items || []).filter((i) => i.hasUpdate).length;
+        showToast(`Checked ${(out.items || []).length} repo(s): ${changed} with updates`);
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        $("gh-watch-check-btn").disabled = false;
+      }
+    });
+    $("gh-watchlist").addEventListener("click", async (ev) => {
+      const runBtn = ev.target.closest(".gh-watch-run-btn");
+      if (runBtn) {
+        const slug = runBtn.dataset.slug;
+        const mode = runBtn.dataset.mode || "changelog";
+        runBtn.disabled = true;
+        try {
+          const payload = readGitHubFormPayload();
+          const out = await api("/api/github/run", {
+            method: "POST",
+            body: JSON.stringify({ ...payload, repo: slug, repos: undefined, mode }),
+          });
+          renderGitHubPreview(out);
+          showToast(`Queued ${mode} video for ${slug}`);
+          await Promise.all([loadProjects(), refreshGitHubModal()]);
+        } catch (err) {
+          showToast(err.message);
+        } finally {
+          runBtn.disabled = false;
+        }
+        return;
+      }
+      const delBtn = ev.target.closest(".gh-watch-del-btn");
+      if (delBtn) {
+        const slug = delBtn.dataset.slug;
+        try {
+          await api(`/api/github/watchlist?slug=${encodeURIComponent(slug)}`, { method: "DELETE" });
+          delete latestWatchUpdates[slug];
+          showToast(`Removed ${slug} from Watchlist`);
+          await refreshGitHubModal();
+        } catch (err) {
+          showToast(err.message);
+        }
+      }
+    });
+    $("gh-run-btn").addEventListener("click", async () => {
+      const payload = readGitHubFormPayload();
+      $("gh-run-btn").disabled = true;
+      try {
+        await api("/api/github/config", { method: "PUT", body: JSON.stringify(payload) });
+        const out = await api("/api/github/run", { method: "POST", body: JSON.stringify(payload) });
+        renderGitHubPreview(out);
+        showToast(`Queued ${(out.run && out.run.runs && out.run.runs.length) || 0} GitHub video job(s)`);
+        await Promise.all([loadProjects(), refreshGitHubModal()]);
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        $("gh-run-btn").disabled = false;
+      }
+    });
+
+    // Google Colab GPU modal
+    function appendColabLog(line) {
+      const logEl = $("colab-progress-log");
+      if (!logEl || !line) return;
+      const cur = logEl.textContent === "Ready." ? "" : `${logEl.textContent}\n`;
+      logEl.textContent = `${cur}${line}`.trim();
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function formatProgressEvent(d) {
+      if (!d || typeof d !== "object") return "";
+      if (d.stage === "error") return `Error: ${d.error || "Unknown error"}`;
+      if (d.stage === "gpu_fallback") {
+        return `GPU fallback: ${d.fromGpu || "?"} → ${d.toGpu || "?"}${d.reason ? ` (${d.reason})` : ""}`;
+      }
+      if (d.stage === "finished") {
+        return d.skipped
+          ? `All ${d.cachedCount || 0} clip(s) already cached.`
+          : `Finished rendering ${d.renderedCount || 0} clip(s)${d.gpu ? ` on ${d.gpu}` : ""}${d.model ? ` via ${d.model}` : ""}.`;
+      }
+      const info = d.clipId ? ` [${d.clipIndex || "?"}/${d.clipTotal || "?"} ${d.clipId}]` : "";
+      const gpuTag = d.gpu ? ` (${d.gpu})` : "";
+      const elapsedTag = d.elapsedSec ? ` (${d.elapsedSec}s)` : "";
+      return `${d.stage || "progress"}${gpuTag}${info}${elapsedTag}`;
+    }
+
+    async function refreshColabModal() {
+      const box = $("colab-status-box");
+      if (!box) return;
+      box.textContent = "Checking Google Colab CLI & authentication…";
+      try {
+        const [st, jobsRes] = await Promise.all([
+          api("/api/colab/status"),
+          api("/api/colab/jobs").catch(() => ({ jobs: [] })),
+        ]);
+        if (!st.installed) {
+          box.innerHTML = `<strong>CLI Missing:</strong> ${esc(st.error || "google-colab-cli not found")}`;
+          return;
+        }
+        const sessList = Array.isArray(st.activeSessions) && st.activeSessions.length
+          ? st.activeSessions.map((s) => esc(s.name)).join(", ")
+          : "None";
+        const authLabel = st.authenticated
+          ? `Connected (${esc(st.tokenSource || "oauth2")})`
+          : st.expired
+            ? "Expired — re-connect required"
+            : "Not connected";
+        box.innerHTML = `<strong>Colab CLI v${esc(st.version || "?")}</strong> · Auth: <strong>${esc(authLabel)}</strong> · Active VMs: ${sessList}` +
+          (st.usageText ? `<div class="daily-item-meta">${esc(st.usageText)}</div>` : "");
+
+        const jobs = Array.isArray(jobsRes.jobs) ? jobsRes.jobs : [];
+        const projId = state.currentProject && state.currentProject.id;
+        const relJob = jobs.find((j) => j.status === "running") ||
+          jobs.find((j) => !projId || j.projectId === projId) ||
+          null;
+        if (relJob && Array.isArray(relJob.logs) && relJob.logs.length) {
+          $("colab-progress-log").textContent = relJob.logs.join("\n");
+          $("colab-progress-log").scrollTop = $("colab-progress-log").scrollHeight;
+        }
+        $("colab-render-btn").disabled = Boolean(st.activeJob || (relJob && relJob.status === "running"));
+      } catch (err) {
+        box.textContent = `Colab check error: ${err.message}`;
+      }
+    }
+
+    $("colab-btn").addEventListener("click", async () => {
+      $("colab-modal").showModal();
+      await refreshColabModal();
+    });
+    $("close-colab-modal").addEventListener("click", () => $("colab-modal").close());
+    $("colab-refresh-btn").addEventListener("click", () => refreshColabModal().catch(() => {}));
+
+    $("colab-connect-btn").addEventListener("click", async () => {
+      $("colab-connect-btn").disabled = true;
+      try {
+        const out = await api("/api/colab/connect", { method: "POST", body: JSON.stringify({}) });
+        if (out.authUrl) {
+          $("colab-auth-link").href = out.authUrl;
+          $("colab-auth-step").hidden = false;
+          window.open(out.authUrl, "_blank");
+          appendColabLog("Opened Google Colab OAuth consent page. Paste the code below to complete sign-in.");
+        }
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        $("colab-connect-btn").disabled = false;
+      }
+    });
+
+    $("colab-copy-auth-btn").addEventListener("click", async () => {
+      const url = $("colab-auth-link").href;
+      if (!url || url.endsWith("#")) return;
+      await copyTextToClipboard(url);
+      showToast("Colab OAuth URL copied");
+    });
+
+    $("colab-exchange-btn").addEventListener("click", async () => {
+      const codeOrUrl = $("colab-code-input").value.trim();
+      if (!codeOrUrl) return showToast("Paste the Google authorization code first");
+      $("colab-exchange-btn").disabled = true;
+      try {
+        await api("/api/colab/exchange-code", {
+          method: "POST",
+          body: JSON.stringify({ codeOrUrl }),
+        });
+        $("colab-code-input").value = "";
+        $("colab-auth-step").hidden = true;
+        showToast("Google Colab connected");
+        appendColabLog("Google Colab OAuth credentials saved.");
+        await refreshColabModal();
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        $("colab-exchange-btn").disabled = false;
+      }
+    });
+
+    $("colab-stop-btn").addEventListener("click", async () => {
+      $("colab-stop-btn").disabled = true;
+      try {
+        await api("/api/colab/stop", { method: "POST", body: JSON.stringify({ all: true }) });
+        showToast("Stopped active Colab VM(s)");
+        appendColabLog("Stopped all active Colab VMs.");
+        await refreshColabModal();
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        $("colab-stop-btn").disabled = false;
+      }
+    });
+
+    $("colab-render-btn").addEventListener("click", async () => {
+      if (!state.currentProject) return showToast("Select a project first");
+      $("colab-render-btn").disabled = true;
+      $("colab-progress-log").textContent = `Starting Colab GPU render for ${state.currentProject.id}…`;
+      try {
+        const out = await api(`/api/projects/${encodeURIComponent(state.currentProject.id)}/colab/render`, {
+          method: "POST",
+          body: JSON.stringify({
+            gpu: $("colab-gpu").value,
+            engine: $("colab-engine").value,
+            force: $("colab-force").checked,
+            keepSession: $("colab-keep").checked,
+            async: true,
+          }),
+        });
+        if (out.async && out.jobId) {
+          appendColabLog(`Queued Colab GPU job ${out.jobId} (live progress streaming below)…`);
+          showToast(`Colab GPU job ${out.jobId} started`);
+          return;
+        }
+        const msg = out.skipped
+          ? `All ${out.cachedCount} Colab clip(s) already cached.`
+          : `Rendered ${out.renderedCount} Colab clip(s) on ${out.gpu} (${out.engine}).`;
+        appendColabLog(msg);
+        showToast(msg);
+        $("colab-render-btn").disabled = false;
+        await Promise.all([loadProject(state.currentProject.id), refreshColabModal()]);
+      } catch (err) {
+        appendColabLog(`Error: ${err.message}`);
+        showToast(err.message);
+        $("colab-render-btn").disabled = false;
+      }
+    });
+
+    // Google Veo 3.1 / Google Flow Studio modal
+    function appendVeoLog(line) {
+      const logEl = $("veo-progress-log");
+      if (!logEl || !line) return;
+      const cur = logEl.textContent === "Ready." ? "" : `${logEl.textContent}\n`;
+      logEl.textContent = `${cur}${line}`.trim();
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function getProjectVeoScenes() {
+      const proj = state.currentProject;
+      const sb = proj && proj.storyboard ? proj.storyboard : {};
+      const rawScenes = Array.isArray(sb.scenes) ? sb.scenes : [];
+      return rawScenes.filter((sc) => sc && !sc.skipped);
+    }
+
+    function sceneOutputFilename(sc) {
+      const v = (sc && sc.visual) || {};
+      const raw = String(v.src || `${sc.id}.mp4`).trim();
+      const parts = raw.split(/[/\\]/);
+      return parts[parts.length - 1] || `${sc.id}.mp4`;
+    }
+
+    function scenePromptText(sc) {
+      const v = (sc && sc.visual) || {};
+      if (v.prompt && String(v.prompt).trim()) return String(v.prompt).trim();
+      return `${v.title || sc.chapter || sc.id}: smooth natural cinematic movement, realistic lighting${sc.narration ? `, spoken dialogue: "${String(sc.narration).trim()}"` : ""}`;
+    }
+
+    function renderVeoScenes(assets = []) {
+      const container = $("veo-scenes-list");
+      if (!container) return;
+      const proj = state.currentProject;
+      if (!proj) {
+        container.innerHTML = `<div class="daily-item">Select a project first to view its Veo 3.1 scenes and prompts.</div>`;
+        return;
+      }
+      const scenes = getProjectVeoScenes();
+      if (!scenes.length) {
+        container.innerHTML = `<div class="daily-item">Active project has no active scenes.</div>`;
+        return;
+      }
+      const assetMap = new Map((Array.isArray(assets) ? assets : []).map((a) => [String(a.name || ""), a]));
+      const pidEnc = encodeURIComponent(proj.id);
+
+      container.innerHTML = scenes
+        .map((sc, idx) => {
+          const v = sc.visual || {};
+          const outputFile = sceneOutputFilename(sc);
+          const assetEntry = assetMap.get(outputFile);
+          const clipReady = Boolean(assetEntry && Number(assetEntry.bytes || 0) > 1024);
+          const kfName = String(v.keyframe || v.image || "").trim();
+          const kfFile = kfName ? (kfName.split(/[/\\]/).pop() || "") : "";
+          const kfUrl = kfFile ? `./api/projects/${pidEnc}/assets/${encodeURIComponent(kfFile)}` : "";
+          const prompt = scenePromptText(sc);
+          const inputId = `veo-upload-${String(sc.id || idx).replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+          return (
+            `<div class="veo-scene-card">` +
+              `<div class="veo-scene-head">` +
+                `<strong>#${esc(idx + 1)} ${esc(sc.id)}</strong>` +
+                `<span class="veo-badge ${clipReady ? "veo-badge-ready" : "veo-badge-missing"}">${clipReady ? "✓ Clip Ready" : "Needs Clip"}</span>` +
+              `</div>` +
+              (kfUrl
+                ? `<img class="veo-scene-thumb" src="${esc(kfUrl)}" alt="${esc(sc.id)} keyframe" loading="lazy" />`
+                : `<div class="daily-item-meta">No start keyframe image configured for this shot</div>`) +
+              `<div class="veo-scene-meta">Target file: ${esc(outputFile)}${clipReady ? ` (${esc(Math.round(assetEntry.bytes / 1024))} KB)` : ""}</div>` +
+              `<div class="veo-scene-prompt">${esc(prompt)}</div>` +
+              `<div class="veo-scene-actions">` +
+                `<button class="btn btn-sm" type="button" data-copy-veo-prompt="${esc(sc.id)}">Copy Prompt</button>` +
+                (kfUrl
+                  ? `<a class="btn btn-sm" href="${esc(kfUrl)}" download="${esc(kfFile)}">Download Keyframe</a>`
+                  : "") +
+                `<label class="btn btn-sm btn-sky veo-upload-label" for="${esc(inputId)}">Upload .mp4` +
+                  `<input id="${esc(inputId)}" class="veo-upload-input" type="file" accept="video/*,.mp4,.webm" data-veo-upload-file="${esc(outputFile)}" />` +
+                `</label>` +
+              `</div>` +
+            `</div>`
+          );
+        })
+        .join("");
+    }
+
+    async function refreshVeoModal() {
+      const box = $("veo-status-box");
+      if (!box) return;
+      box.textContent = "Checking Veo 3.1 API configuration…";
+      try {
+        const projId = state.currentProject && state.currentProject.id;
+        const [st, jobsRes, assetsRes] = await Promise.all([
+          api("/api/veo/status"),
+          api("/api/veo/jobs").catch(() => ({ jobs: [] })),
+          projId ? api(`/api/projects/${encodeURIComponent(projId)}/assets`).catch(() => ({ assets: [] })) : Promise.resolve({ assets: [] }),
+        ]);
+
+        const b = st.budget || null;
+        if (st.configured) {
+          box.innerHTML = `<strong>Veo / Omni API: Ready</strong> · Key: <code>${esc(st.keyHint || "configured")}</code> (${esc(st.source || "config")}) · Default Model: <code>${esc(st.defaultModel || "gemini-omni-1.2-flash")}</code>` +
+            (b ? ` · Budget (${esc(b.month || "month")}): <strong>$${esc(Number(b.spentUsd || 0).toFixed(2))} / $${esc(Number(b.monthlyBudgetUsd || 0).toFixed(2))}</strong>` + (b.remainingUsd !== null && b.remainingUsd !== undefined ? ` ($${esc(Number(b.remainingUsd).toFixed(2))} left)` : " (uncapped)") : "");
+        } else {
+          box.innerHTML = `<strong>Veo / Omni API Key Not Set</strong> — Use <strong>Google Flow</strong> above (free with Google AI Ultra, upload each <code>.mp4</code> clip directly into the cards) OR paste a Gemini API key below for 1-click batch rendering.` +
+            (b ? ` · Budget (${esc(b.month || "month")}): <strong>$${esc(Number(b.spentUsd || 0).toFixed(2))} / $${esc(Number(b.monthlyBudgetUsd || 0).toFixed(2))}</strong>` + (b.remainingUsd !== null && b.remainingUsd !== undefined ? ` ($${esc(Number(b.remainingUsd).toFixed(2))} left)` : " (uncapped)") : "");
+        }
+        if ($("veo-budget-usd") && b && b.monthlyBudgetUsd !== undefined) {
+          $("veo-budget-usd").value = String(b.monthlyBudgetUsd);
+        }
+
+        if ($("veo-model") && st.defaultModel) {
+          $("veo-model").value = st.defaultModel;
+        }
+        renderVeoScenes(assetsRes.assets || []);
+
+        const jobs = Array.isArray(jobsRes.jobs) ? jobsRes.jobs : [];
+        const relJob = jobs.find((j) => j.status === "running") ||
+          jobs.find((j) => !projId || j.projectId === projId) ||
+          null;
+        if (relJob && Array.isArray(relJob.logs) && relJob.logs.length) {
+          $("veo-progress-log").textContent = relJob.logs.join("\n");
+          $("veo-progress-log").scrollTop = $("veo-progress-log").scrollHeight;
+        }
+        $("veo-render-btn").disabled = Boolean(st.activeJob || (relJob && relJob.status === "running"));
+      } catch (err) {
+        box.textContent = `Veo status error: ${err.message}`;
+      }
+    }
+
+    $("veo-btn").addEventListener("click", async () => {
+      $("veo-modal").showModal();
+      await refreshVeoModal();
+    });
+    $("close-veo-modal").addEventListener("click", () => $("veo-modal").close());
+
+    $("veo-copy-all-btn").addEventListener("click", async () => {
+      const scenes = getProjectVeoScenes();
+      if (!scenes.length) return showToast("No active scenes to copy");
+      const text = scenes
+        .map((sc, i) => `### Shot ${i + 1}: ${sc.id} (${sceneOutputFilename(sc)})\nKeyframe: ${(sc.visual && (sc.visual.keyframe || sc.visual.image)) || "none"}\n${scenePromptText(sc)}`)
+        .join("\n\n");
+      await copyTextToClipboard(text);
+      showToast(`Copied ${scenes.length} Veo 3.1 prompts`);
+    });
+
+    $("veo-build-final-btn").addEventListener("click", async () => {
+      if (!state.currentProject) return showToast("Select a project first");
+      $("veo-modal").close();
+      await triggerBuild("final");
+    });
+
+    $("veo-save-key-btn").addEventListener("click", async () => {
+      const apiKey = $("veo-api-key").value.trim();
+      if (!apiKey) return showToast("Paste a Gemini API key first");
+      $("veo-save-key-btn").disabled = true;
+      try {
+        await api("/api/veo/config", {
+          method: "PUT",
+          body: JSON.stringify({ apiKey, defaultModel: $("veo-model").value }),
+        });
+        $("veo-api-key").value = "";
+        showToast("Gemini API key saved (0600)");
+        appendVeoLog("Saved Gemini API key for Veo 3.1 API.");
+        await refreshVeoModal();
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        $("veo-save-key-btn").disabled = false;
+      }
+    });
+
+    $("veo-save-budget-btn").addEventListener("click", async () => {
+      const raw = $("veo-budget-usd").value;
+      const monthlyBudgetUsd = Number(raw);
+      if (!Number.isFinite(monthlyBudgetUsd) || monthlyBudgetUsd < 0) {
+        return showToast("Enter a valid non-negative monthly budget USD");
+      }
+      $("veo-save-budget-btn").disabled = true;
+      try {
+        await api("/api/veo/config", {
+          method: "PUT",
+          body: JSON.stringify({ monthlyBudgetUsd }),
+        });
+        showToast(`Saved monthly Omni/Veo budget cap ($${monthlyBudgetUsd.toFixed(2)})`);
+        appendVeoLog(`Updated monthly Omni/Veo budget cap to $${monthlyBudgetUsd.toFixed(2)}.`);
+        await refreshVeoModal();
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        $("veo-save-budget-btn").disabled = false;
+      }
+    });
+
+    $("veo-clear-key-btn").addEventListener("click", async () => {
+      $("veo-clear-key-btn").disabled = true;
+      try {
+        await api("/api/veo/config", {
+          method: "PUT",
+          body: JSON.stringify({ clearKey: true }),
+        });
+        $("veo-api-key").value = "";
+        showToast("Cleared saved Gemini API key");
+        await refreshVeoModal();
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        $("veo-clear-key-btn").disabled = false;
+      }
+    });
+
+    $("veo-render-btn").addEventListener("click", async () => {
+      if (!state.currentProject) return showToast("Select a project first");
+      $("veo-render-btn").disabled = true;
+      $("veo-progress-log").textContent = `Starting Veo 3.1 API batch render for ${state.currentProject.id}…`;
+      try {
+        const out = await api(`/api/projects/${encodeURIComponent(state.currentProject.id)}/veo/render`, {
+          method: "POST",
+          body: JSON.stringify({
+            model: $("veo-model").value,
+            resolution: $("veo-resolution").value,
+            force: $("veo-force").checked,
+            async: true,
+          }),
+        });
+        if (out.async && out.jobId) {
+          appendVeoLog(`Queued Veo 3.1 job ${out.jobId}…`);
+          showToast(`Veo 3.1 job ${out.jobId} started`);
+          return;
+        }
+        appendVeoLog(`Rendered ${out.renderedCount || 0} clip(s) via ${out.model || "Veo 3.1"}.`);
+        showToast("Veo 3.1 render finished");
+        $("veo-render-btn").disabled = false;
+        await refreshVeoModal();
+      } catch (err) {
+        appendVeoLog(`Error: ${err.message}`);
+        showToast(err.message);
+        $("veo-render-btn").disabled = false;
+      }
+    });
+
+    $("veo-scenes-list").addEventListener("click", async (ev) => {
+      const copyBtn = ev.target && ev.target.closest ? ev.target.closest("[data-copy-veo-prompt]") : null;
+      if (!copyBtn) return;
+      const sceneId = copyBtn.getAttribute("data-copy-veo-prompt");
+      const sc = getProjectVeoScenes().find((s) => s.id === sceneId);
+      if (!sc) return;
+      await copyTextToClipboard(scenePromptText(sc));
+      showToast(`Copied prompt for ${sceneId}`);
+    });
+
+    $("veo-scenes-list").addEventListener("change", async (ev) => {
+      const input = ev.target;
+      if (!input || !input.matches || !input.matches("[data-veo-upload-file]")) return;
+      const file = input.files && input.files[0];
+      if (!file || !state.currentProject) return;
+      const outputFile = input.getAttribute("data-veo-upload-file") || file.name || "clip.mp4";
+      appendVeoLog(`Uploading ${file.name} as ${outputFile}…`);
+      try {
+        const res = await fetch(`./api/projects/${encodeURIComponent(state.currentProject.id)}/assets`, {
+          method: "POST",
+          headers: {
+            "x-filename": outputFile,
+            "Content-Type": file.type || "video/mp4",
+          },
+          body: file,
+        });
+        const data = await res.json();
+        if (!res.ok || data.ok === false) {
+          throw new Error((data && data.error) || `HTTP ${res.status}`);
+        }
+        appendVeoLog(`Uploaded ${outputFile} (${Math.round(file.size / 1024)} KB).`);
+        showToast(`Uploaded ${outputFile}`);
+        await Promise.all([loadProject(state.currentProject.id), refreshVeoModal()]);
+      } catch (err) {
+        appendVeoLog(`Upload failed: ${err.message}`);
+        showToast(`Upload failed: ${err.message}`);
+      } finally {
+        input.value = "";
+      }
     });
 
     // SSE build progress updates
     const sse = new EventSource("./api/events");
+    sse.addEventListener("burner", () => {
+      refreshBurnerBadge().catch(() => {});
+      if ($("burner-modal") && $("burner-modal").open) {
+        loadBurnerStatus(false).catch(() => {});
+      }
+    });
+    sse.addEventListener("colab-progress", (ev) => {
+      try {
+        const d = JSON.parse(ev.data);
+        appendColabLog(formatProgressEvent(d));
+        if (d.stage === "finished" || d.stage === "error") {
+          $("colab-render-btn").disabled = false;
+          if (d.stage === "error") {
+            showToast(d.error || "Colab GPU render failed");
+          } else {
+            showToast(formatProgressEvent(d));
+            if (state.currentProject && (!d.projectId || d.projectId === state.currentProject.id)) {
+              loadProject(state.currentProject.id).catch(() => {});
+            }
+          }
+          if ($("colab-modal").open) refreshColabModal().catch(() => {});
+        }
+      } catch {}
+    });
+    sse.addEventListener("veo-progress", (ev) => {
+      schedulePipelineRefresh();
+      try {
+        const d = JSON.parse(ev.data);
+        appendVeoLog(formatProgressEvent(d));
+        if (d.stage === "finished" || d.stage === "error") {
+          $("veo-render-btn").disabled = false;
+          if (d.stage === "error") {
+            showToast(d.error || "Veo 3.1 render failed");
+          } else {
+            showToast(formatProgressEvent(d));
+            if (state.currentProject && (!d.projectId || d.projectId === state.currentProject.id)) {
+              loadProject(state.currentProject.id).catch(() => {});
+            }
+          }
+          if ($("veo-modal").open) refreshVeoModal().catch(() => {});
+        }
+      } catch {}
+    });
+    sse.addEventListener("local-video-progress", () => {
+      schedulePipelineRefresh();
+    });
+    sse.addEventListener("pipeline-run", () => {
+      schedulePipelineRefresh();
+    });
+    sse.addEventListener("daily", () => {
+      schedulePipelineRefresh();
+    });
+    sse.addEventListener("github", () => {
+      if ($("github-modal").open) refreshGitHubModal().catch(() => {});
+    });
+    sse.addEventListener("qa", (ev) => {
+      try {
+        const d = JSON.parse(ev.data);
+        if (!state.currentProject || d.projectId !== state.currentProject.id) return;
+        loadQaReport().catch(() => {});
+        loadProject(state.currentProject.id).catch(() => {});
+      } catch {}
+    });
     sse.addEventListener("build", (ev) => {
       try {
         const d = JSON.parse(ev.data);
@@ -930,6 +2515,744 @@
     });
   }
 
+  function updateBurnerTopbarButton(data) {
+    const btn = $("burner-btn");
+    if (!btn) return;
+    const planReason = data && data.plan ? data.plan.reason : "";
+    const isConserving = Boolean(
+      data && !data.activeJob && (planReason === "weekly_deficit_conserving" || planReason === "economy_mode_active")
+    );
+    const isLive = Boolean(data && (data.activeJob || (data.enabled && !isConserving)));
+    btn.classList.toggle("burner-btn-live", isLive);
+    if (data && data.activeJob) {
+      btn.textContent = `🔥 Burning #${data.activeJob.spinNumber || 1}`;
+    } else if (isConserving) {
+      btn.textContent = "🛡️ Conserving";
+    } else if (data && data.enabled) {
+      btn.textContent = "🔥 Burner ON";
+    } else {
+      btn.textContent = "🔥 Token Burner";
+    }
+  }
+
+  function renderBurnerModal(data) {
+    updateBurnerTopbarButton(data);
+    const planBox = $("burner-plan-box");
+    const poolsGrid = $("burner-pools-grid");
+    const activeBox = $("burner-active-box");
+    const qList = $("burner-queue-list");
+    const hList = $("burner-history-list");
+    if (!planBox || !poolsGrid || !activeBox) return;
+
+    const plan = (data && data.plan) || {};
+    const cfg = (data && data.config) || {};
+    const statusLabel = data.enabled ? "ENABLED" : "PAUSED";
+    const usageNote = data.usage && data.usage.error ? ` · Usage error: ${data.usage.error}` : "";
+    planBox.textContent = `[${statusLabel}] ${plan.summary || "Waiting for usage metrics"}${data.lastResult ? ` · last=${data.lastResult}` : ""}${usageNote}`;
+
+    const poolEntries = Object.values(plan.pools || {});
+    poolsGrid.innerHTML = poolEntries.length
+      ? poolEntries
+          .map((p) => {
+            const pct = p.weeklyPct !== null && p.weeklyPct !== undefined ? p.weeklyPct : 0;
+            const badgeClass =
+              p.status === "weekly-sprint" || p.status === "5h-sprint"
+                ? "burner-badge-sprint"
+                : p.status === "steady" || p.status === "surplus"
+                  ? "burner-badge-active"
+                  : p.status === "conserving" || p.status === "economy-paused"
+                    ? "burner-badge-conserve"
+                    : p.status === "exhausted" || p.status === "reserve"
+                      ? "burner-badge-warn"
+                      : "";
+            const fiveLabel = p.fiveHourPct !== null && p.fiveHourPct !== undefined ? `${p.fiveHourPct}%` : "n/a";
+            const wkLeft = p.weeklyHoursLeft !== null && p.weeklyHoursLeft !== undefined ? `${p.weeklyHoursLeft}h` : "n/a";
+            const modelLine = p.recommendedModel ? `${p.recommendedModel} (${p.recommendedTier})` : "—";
+            const surplusNum = Number(p.weeklySurplusPct);
+            const paceLine =
+              p.expectedWeeklyPct !== null && p.expectedWeeklyPct !== undefined && Number.isFinite(surplusNum)
+                ? ` · pace ${p.expectedWeeklyPct}%, ${surplusNum >= 0 ? "+" : ""}${surplusNum}%`
+                : "";
+            const conserveLine =
+              p.status === "conserving"
+                ? `<br />Conserving: need ≥ +${esc(String(p.effectiveMinSurplusPct ?? 0))}% surplus (~${esc(String(p.estimatedRecoveryHours ?? 0))}h idle to recover)`
+                : "";
+            return `
+              <div class="burner-pool-card">
+                <div class="burner-pool-head">
+                  <strong>${esc(String(p.pool || "").toUpperCase())}</strong>
+                  <span class="burner-badge ${badgeClass}">${esc(p.status || "unknown")}</span>
+                </div>
+                <progress class="burner-progress" max="100" value="${esc(String(Math.max(0, Math.min(100, pct))))}"></progress>
+                <div class="burner-pool-meta">
+                  Weekly: <strong>${esc(String(p.weeklyPct ?? "n/a"))}%</strong> (${esc(wkLeft)} left${esc(paceLine)}) · 5h: <strong>${esc(fiveLabel)}</strong><br />
+                  Burnable: ${esc(String(p.burnableWeeklyPct ?? 0))}% wk / ${esc(String(p.burnable5hPct ?? 0))}% 5h · Passes now: <strong>${esc(String(p.estimatedPassesNow ?? 0))}</strong><br />
+                  Target: ${esc(modelLine)} · Cooldown: ${esc(String(p.recommendedCooldownSec ?? "—"))}s${conserveLine}
+                </div>
+              </div>
+            `;
+          })
+          .join("")
+      : `<div class="daily-item">No AGY quota pool metrics available yet.</div>`;
+
+    if (data.activeJob) {
+      const aj = data.activeJob;
+      activeBox.innerHTML = `<strong>Active Spin #${esc(String(aj.spinNumber || 1))}:</strong> ${esc(aj.projectId)} [${esc(aj.phase)}] via <code>${esc(aj.model)}</code> (${esc(aj.status)})`;
+    } else if (data.activeProjectId) {
+      const q = data.activeProjectQuality;
+      const ps = data.activeProjectState;
+      const qText = q
+        ? `composite ${q.compositeScore}/100 · audit ${q.auditScore ?? "n/a"} · truth ${q.truthScore ?? "n/a"} · pkg ${q.packagingScore ?? "n/a"} · fails ${q.totalFailCount}`
+        : "quality pending";
+      const spText = ps ? `spins ${ps.spinCount || 0}` : "spins 0";
+      activeBox.innerHTML = `<strong>Next / Active Project:</strong> ${esc(data.activeProjectId)} (${esc(spText)} · ${esc(qText)})`;
+    } else {
+      activeBox.textContent = "No active spin running. Click Spin Once Now or Start Burning.";
+    }
+
+    $("burner-reserve-weekly").value = cfg.reserveWeeklyPct ?? 6;
+    $("burner-reserve-5h").value = cfg.reserve5hPct ?? 10;
+    $("burner-min-reserve").value = cfg.minReserveFloorPct ?? 2;
+    $("burner-sprint-hours").value = cfg.weeklySprintHours ?? 24;
+    $("burner-min-spins").value = cfg.minSpinsPerVideo ?? 3;
+    $("burner-max-spins").value = cfg.maxSpinsPerVideo ?? 6;
+    $("burner-perfection").value = cfg.perfectionScore ?? 95;
+    $("burner-format").value = cfg.defaultFormat || "9:16";
+    $("burner-pinned-id").value = cfg.pinnedProjectId || "";
+    $("burner-min-surplus").value = cfg.minWeeklySurplusPct ?? 2;
+    $("burner-cross-pool-buffer").value = cfg.crossPoolScarcityBufferPct ?? 5;
+    $("burner-conserve-deficit").checked = cfg.conserveOnDeficit !== false;
+    $("burner-pool-gemini").checked = (cfg.allowedPools || []).includes("gemini");
+    $("burner-pool-claude").checked = (cfg.allowedPools || []).includes("claude");
+    $("burner-src-daily").checked = (cfg.sources || []).includes("daily-research");
+    $("burner-src-aquarium").checked = (cfg.sources || []).includes("aquarium-series");
+    $("burner-yield").checked = cfg.yieldToInteractive !== false;
+    $("burner-polish-first").checked = cfg.polishExistingFirst !== false;
+    $("burner-autopublish").checked = Boolean(cfg.autoPublish);
+
+    const queue = Array.isArray(cfg.topicQueue) ? cfg.topicQueue : [];
+    qList.innerHTML = queue.length
+      ? queue
+          .map(
+            (t) => `
+              <div class="daily-item burner-queue-row">
+                <span><strong>${esc(t.title)}</strong> (${esc(t.format || "9:16")})</span>
+                <button class="btn" type="button" data-burner-rm="${esc(t.id)}">Remove</button>
+              </div>
+            `
+          )
+          .join("")
+      : `<div class="daily-item">Queue is empty. Burner will polish ungraduated drafts first, then auto-generate from selected sources.</div>`;
+
+    const hist = Array.isArray(data.history) ? data.history : [];
+    hList.innerHTML = hist.length
+      ? hist
+          .slice(0, 12)
+          .map(
+            (h) => `
+              <div class="daily-item burner-history-row">
+                <span><strong>${esc(h.projectId)}</strong> #${esc(String(h.spinNumber || "?"))} [${esc(h.phase || "")}] · ${esc(h.model || "")}</span>
+                <span>${esc(h.status || "")} · score ${esc(String(h.scoreBefore ?? "?"))}→${esc(String(h.scoreAfter ?? "?"))} · Δwk ${esc(String(h.weeklyDeltaPct ?? "?"))}%</span>
+              </div>
+            `
+          )
+          .join("")
+      : `<div class="daily-item">No completed burner spins yet.</div>`;
+  }
+
+  async function loadBurnerStatus(refresh = false) {
+    const data = await api(`/api/burner/status${refresh ? "?refresh=1" : ""}`);
+    renderBurnerModal(data);
+    return data;
+  }
+
+  async function refreshBurnerBadge() {
+    try {
+      const data = await api("/api/burner/status");
+      updateBurnerTopbarButton(data);
+    } catch {}
+  }
+
+  function readBurnerConfigForm() {
+    const allowedPools = [];
+    if ($("burner-pool-gemini").checked) allowedPools.push("gemini");
+    if ($("burner-pool-claude").checked) allowedPools.push("claude");
+    const sources = [];
+    if ($("burner-src-daily").checked) sources.push("daily-research");
+    if ($("burner-src-aquarium").checked) sources.push("aquarium-series");
+    return {
+      reserveWeeklyPct: Number($("burner-reserve-weekly").value),
+      reserve5hPct: Number($("burner-reserve-5h").value),
+      minReserveFloorPct: Number($("burner-min-reserve").value),
+      weeklySprintHours: Number($("burner-sprint-hours").value),
+      minSpinsPerVideo: Number($("burner-min-spins").value),
+      maxSpinsPerVideo: Number($("burner-max-spins").value),
+      perfectionScore: Number($("burner-perfection").value),
+      defaultFormat: $("burner-format").value,
+      pinnedProjectId: $("burner-pinned-id").value.trim(),
+      conserveOnDeficit: $("burner-conserve-deficit").checked,
+      minWeeklySurplusPct: Number($("burner-min-surplus").value),
+      crossPoolScarcityBufferPct: Number($("burner-cross-pool-buffer").value),
+      allowedPools: allowedPools.length ? allowedPools : ["gemini", "claude"],
+      sources: sources.length ? sources : ["daily-research", "aquarium-series"],
+      yieldToInteractive: $("burner-yield").checked,
+      polishExistingFirst: $("burner-polish-first").checked,
+      autoPublish: $("burner-autopublish").checked,
+    };
+  }
+
+  function bindBurnerEvents() {
+    const btn = $("burner-btn");
+    if (!btn) return;
+    btn.addEventListener("click", async () => {
+      $("burner-modal").showModal();
+      try {
+        await loadBurnerStatus(true);
+      } catch (err) {
+        $("burner-plan-box").textContent = `Failed to load burner status: ${err.message}`;
+      }
+    });
+    $("close-burner-modal").addEventListener("click", () => $("burner-modal").close());
+    $("burner-refresh-btn").addEventListener("click", () => {
+      loadBurnerStatus(true).catch((err) => showToast(`Burner refresh failed: ${err.message}`));
+    });
+    $("burner-save-cfg-btn").addEventListener("click", async () => {
+      try {
+        await api("/api/burner/config", { method: "PUT", body: JSON.stringify(readBurnerConfigForm()) });
+        await loadBurnerStatus(false);
+        showToast("Token Burner settings saved");
+      } catch (err) {
+        showToast(`Save failed: ${err.message}`);
+      }
+    });
+    $("burner-start-btn").addEventListener("click", async () => {
+      try {
+        const res = await api("/api/burner/start", {
+          method: "POST",
+          body: JSON.stringify({ projectId: $("burner-pinned-id").value.trim() || "" }),
+        });
+        renderBurnerModal(res.status);
+        showToast("Token Burner started");
+      } catch (err) {
+        showToast(`Start failed: ${err.message}`);
+      }
+    });
+    $("burner-stop-btn").addEventListener("click", async () => {
+      try {
+        const res = await api("/api/burner/stop", { method: "POST", body: JSON.stringify({}) });
+        renderBurnerModal(res.status);
+        showToast("Token Burner stopped");
+      } catch (err) {
+        showToast(`Stop failed: ${err.message}`);
+      }
+    });
+    $("burner-spin-btn").addEventListener("click", async () => {
+      try {
+        const out = await api("/api/burner/tick", {
+          method: "POST",
+          body: JSON.stringify({ force: true, projectId: $("burner-pinned-id").value.trim() || "" }),
+        });
+        await loadBurnerStatus(false);
+        showToast(`Burner: ${out.action}${out.activeJob ? ` (${out.activeJob.phase})` : out.reason ? ` (${out.reason})` : ""}`);
+      } catch (err) {
+        showToast(`Spin failed: ${err.message}`);
+      }
+    });
+    $("burner-dryrun-btn").addEventListener("click", async () => {
+      try {
+        const out = await api("/api/burner/tick", {
+          method: "POST",
+          body: JSON.stringify({ dryRun: true, projectId: $("burner-pinned-id").value.trim() || "" }),
+        });
+        $("burner-active-box").textContent =
+          out.action === "would_enqueue"
+            ? `DRY RUN: Would spin #${out.spinNumber} [${out.phase}] on '${out.projectId}' using ${out.model} (${out.pool}, tier=${out.tier}, reason=${out.selectionReason}).`
+            : `DRY RUN: ${out.action} (${out.reason || "ok"})`;
+      } catch (err) {
+        showToast(`Dry run failed: ${err.message}`);
+      }
+    });
+    $("burner-pin-current-btn").addEventListener("click", async () => {
+      const pid = state.currentProject ? state.currentProject.id : "";
+      if (!pid) return showToast("Select a video project first");
+      try {
+        await api("/api/burner/pin", { method: "POST", body: JSON.stringify({ projectId: pid }) });
+        await loadBurnerStatus(false);
+        showToast(`Pinned '${pid}' to Token Burner`);
+      } catch (err) {
+        showToast(`Pin failed: ${err.message}`);
+      }
+    });
+    $("burner-add-topic-btn").addEventListener("click", async () => {
+      const title = $("burner-topic-title").value.trim();
+      if (!title) return showToast("Enter a topic title");
+      try {
+        await api("/api/burner/queue", {
+          method: "POST",
+          body: JSON.stringify({
+            title,
+            format: $("burner-topic-format").value,
+            ramble: $("burner-topic-ramble").value.trim(),
+          }),
+        });
+        $("burner-topic-title").value = "";
+        $("burner-topic-ramble").value = "";
+        await loadBurnerStatus(false);
+        showToast("Topic queued for Token Burner");
+      } catch (err) {
+        showToast(`Queue failed: ${err.message}`);
+      }
+    });
+    $("burner-queue-list").addEventListener("click", async (ev) => {
+      const rmBtn = ev.target.closest("[data-burner-rm]");
+      if (!rmBtn) return;
+      const tid = rmBtn.getAttribute("data-burner-rm");
+      try {
+        await api(`/api/burner/queue/${encodeURIComponent(tid)}`, { method: "DELETE" });
+        await loadBurnerStatus(false);
+      } catch (err) {
+        showToast(`Remove failed: ${err.message}`);
+      }
+    });
+  }
+
+  let pipelineRefreshTimer = null;
+  let pipelinePollTimer = null;
+  let pipelineLoading = false;
+
+  function schedulePipelineRefresh() {
+    if (pipelineRefreshTimer) return;
+    pipelineRefreshTimer = setTimeout(() => {
+      pipelineRefreshTimer = null;
+      loadPipelineDashboard().catch(() => {});
+    }, 1200);
+  }
+
+  function formatLocalSlot(iso, tz) {
+    if (!iso) return "—";
+    try {
+      return new Intl.DateTimeFormat("en-US", {
+        timeZone: tz || "America/New_York",
+        weekday: "short",
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+        timeZoneName: "short",
+      }).format(new Date(iso));
+    } catch {
+      return String(iso);
+    }
+  }
+
+  function formatEtaCountdown(iso) {
+    const ms = Date.parse(String(iso || ""));
+    if (!Number.isFinite(ms)) return "";
+    const diffMin = Math.round((ms - Date.now()) / 60000);
+    if (diffMin <= 0) return "due now";
+    if (diffMin < 60) return `in ${diffMin}m`;
+    const hrs = Math.floor(diffMin / 60);
+    const mins = diffMin % 60;
+    return mins > 0 ? `in ${hrs}h ${mins}m` : `in ${hrs}h`;
+  }
+
+  function engineBadgeHtml(engine) {
+    if (engine === "omni-video") return '<span class="engine-badge engine-badge-omni">Omni 1.2</span>';
+    if (engine === "local-video") return '<span class="engine-badge engine-badge-gpu">GTX 1070</span>';
+    if (engine === "colab-video") return '<span class="engine-badge engine-badge-omni">Colab</span>';
+    return '<span class="engine-badge engine-badge-other">2D</span>';
+  }
+
+  function renderPipelineDashboard(data) {
+    if (!data || !data.ok) return;
+    const sched = data.schedule || {};
+    const tz = sched.scheduleTimezone || "America/New_York";
+    const engines = data.engines || {};
+    const omni = engines.omni || {};
+    const gpu = engines.localGpu || {};
+    const remoteJob = gpu.remoteJob || null;
+    const scheduled = Array.isArray(data.scheduledVideos) ? data.scheduledVideos : [];
+    const recentPub = Array.isArray(data.recentPublished) ? data.recentPublished : [];
+    const builds = Array.isArray(data.buildingProjects) ? data.buildingProjects : [];
+    const jobs = Array.isArray(data.activeJobs) ? data.activeJobs : [];
+    const ideas = Array.isArray(data.ideas) ? data.ideas : [];
+    const viewerReqs = Array.isArray(data.viewerRequests) ? data.viewerRequests : [];
+    const runnerRuns = Array.isArray(data.pipelineRuns) ? data.pipelineRuns : [];
+
+    // Topbar live pill
+    const topPill = $("pipeline-status-pill");
+    const activeCount = jobs.filter((j) => ["running", "upscaling", "cooling", "queued"].includes(j.status)).length;
+    if (topPill) {
+      topPill.classList.remove("live", "warn");
+      if (remoteJob && ["running", "upscaling", "cooling", "queued"].includes(remoteJob.status)) {
+        const pct = Number.isFinite(remoteJob.progressPct) ? `${remoteJob.progressPct}%` : remoteJob.status;
+        topPill.textContent = `📡 GTX 1070: ${pct} · ${scheduled.length} sched`;
+        topPill.classList.add(remoteJob.status === "cooling" ? "warn" : "live");
+      } else if (activeCount > 0) {
+        topPill.textContent = `📡 Pipeline: ${activeCount} active · ${scheduled.length} sched`;
+        topPill.classList.add("live");
+      } else {
+        topPill.textContent = `📡 Pipeline: ${scheduled.length} scheduled`;
+      }
+    }
+
+    if ($("pipe-overall-pill")) {
+      $("pipe-overall-pill").textContent = activeCount > 0 ? `Pipeline: ${activeCount} running` : "Pipeline: idle";
+    }
+    if ($("pipe-updated-label")) {
+      $("pipe-updated-label").textContent = `Updated ${new Date(data.generatedAt || Date.now()).toLocaleTimeString()} · ${tz}`;
+    }
+
+    // Omni card
+    const b = omni.budget || {};
+    const pctUsed = Math.max(0, Math.min(100, Number(b.percentUsed || 0)));
+    if ($("pipe-omni-pill")) {
+      $("pipe-omni-pill").textContent = omni.configured ? (omni.activeJob ? "rendering" : "ready") : "unconfigured";
+    }
+    if ($("pipe-omni-budget-text")) {
+      $("pipe-omni-budget-text").textContent = `$${Number(b.spentUsd || 0).toFixed(2)} / $${Number(b.monthlyBudgetUsd || 35).toFixed(2)} (${pctUsed.toFixed(1)}%)`;
+    }
+    if ($("pipe-omni-budget-bar")) $("pipe-omni-budget-bar").value = pctUsed;
+    if ($("pipe-omni-detail")) {
+      $("pipe-omni-detail").textContent = `${omni.defaultModel || "gemini-omni-1.2-flash"} · ${b.clipCount || 0} clips ($${Number(b.remainingUsd || 0).toFixed(2)} left) · ${sched.omniPublishTime || "11:30"} slot`;
+    }
+
+    // Local GPU Worker card
+    const totalVram = Number(gpu.vramTotalMB || 0);
+    const freeVram = Number(gpu.vramFreeMB || 0);
+    const usedVram = Math.max(0, totalVram - freeVram);
+    const vramPct = totalVram > 0 ? Math.min(100, (usedVram / totalVram) * 100) : 0;
+    if ($("pipe-gpu-pill")) {
+      $("pipe-gpu-pill").textContent = !gpu.ok ? "offline" : remoteJob ? remoteJob.status : "idle";
+    }
+    if ($("pipe-gpu-temps")) {
+      const gt = gpu.gpuTempC ?? "—";
+      const ct = gpu.cpuTempC ?? "—";
+      const pw = gpu.gpuPowerW !== undefined && gpu.gpuPowerW !== null ? Number(gpu.gpuPowerW).toFixed(0) : "—";
+      $("pipe-gpu-temps").textContent = `GPU ${gt}°C · CPU ${ct}°C · ${pw}W`;
+    }
+    if ($("pipe-gpu-vram-text")) {
+      $("pipe-gpu-vram-text").textContent = totalVram > 0 ? `${freeVram} MB free / ${totalVram} MB` : "—";
+    }
+    if ($("pipe-gpu-vram-bar")) $("pipe-gpu-vram-bar").value = vramPct;
+
+    const jobPct = remoteJob && Number.isFinite(remoteJob.progressPct) ? remoteJob.progressPct : 0;
+    if ($("pipe-gpu-job-label")) {
+      if (remoteJob) {
+        const ch = remoteJob.chunkIndex && remoteJob.totalChunks ? `Chunk ${remoteJob.chunkIndex}/${remoteJob.totalChunks}` : "";
+        const st = remoteJob.step && remoteJob.totalSteps ? `Step ${remoteJob.step}/${remoteJob.totalSteps}` : "";
+        $("pipe-gpu-job-label").textContent = [remoteJob.status, ch, st].filter(Boolean).join(" · ") || "Active";
+      } else {
+        $("pipe-gpu-job-label").textContent = gpu.ok ? "Idle" : "Unreachable";
+      }
+    }
+    if ($("pipe-gpu-job-pct")) $("pipe-gpu-job-pct").textContent = `${jobPct}%`;
+    if ($("pipe-gpu-job-bar")) $("pipe-gpu-job-bar").value = jobPct;
+    if ($("pipe-gpu-detail")) {
+      $("pipe-gpu-detail").textContent = remoteJob && remoteJob.message
+        ? remoteJob.message
+        : `Local LTX-Video I2V + RealESRGAN x2 · ${sched.challengerPublishTime || "17:30"} slot`;
+    }
+
+    // Cadence card
+    if ($("pipe-burner-pill")) {
+      $("pipe-burner-pill").textContent = sched.burnerEnabled ? "Burner: ON" : "Burner: OFF";
+    }
+    if ($("pipe-cadence-list")) {
+      const nextOmni = sched.nextSlots ? formatLocalSlot(sched.nextSlots.omniPublishAt, tz) : "—";
+      const nextGpu = sched.nextSlots ? formatLocalSlot(sched.nextSlots.challengerPublishAt, tz) : "—";
+      $("pipe-cadence-list").innerHTML = [
+        `<dt>Daily Timer</dt><dd>${esc(sched.timerSchedule || "06:00 local")}</dd>`,
+        `<dt>Engines</dt><dd>${esc(sched.shortVisualEngine || "hybrid-local-paper")} + ${esc(sched.challengerVisualEngine || "local-video")}</dd>`,
+        `<dt>Next Omni Slot</dt><dd>${esc(nextOmni)}</dd>`,
+        `<dt>Next GPU Slot</dt><dd>${esc(nextGpu)}</dd>`,
+        `<dt>Auto-Schedule</dt><dd>${sched.schedulePublishing ? "Enabled (staggered)" : "Immediate"}</dd>`,
+      ].join("");
+    }
+
+    // Scheduled & Recent Releases
+    if ($("pipe-scheduled-count")) {
+      $("pipe-scheduled-count").textContent = `${scheduled.length} scheduled · ${recentPub.length} recent`;
+    }
+    if ($("pipe-scheduled-list")) {
+      const rows = [];
+      for (const v of scheduled) {
+        rows.push(
+          `<div class="pipeline-row">
+            <div class="pipeline-row-head">
+              <span class="pipeline-row-title">${esc(v.title)}</span>
+              ${engineBadgeHtml(v.engine)}
+            </div>
+            <div class="pipeline-row-meta">
+              <span>📅 ${esc(formatLocalSlot(v.publishAt, tz))} (${esc(formatEtaCountdown(v.publishAt))})</span>
+              ${v.auditScore !== null ? `<span>Audit ${esc(v.auditScore)} (${esc(v.auditGrade || "")})</span>` : ""}
+              ${v.url ? `<a class="pipe-link" href="${esc(v.url)}" target="_blank" rel="noopener">YouTube ↗</a>` : ""}
+              <button class="btn" type="button" data-pipe-open="${esc(v.id)}">Open</button>
+            </div>
+          </div>`
+        );
+      }
+      for (const v of recentPub.slice(0, 4)) {
+        rows.push(
+          `<div class="pipeline-row">
+            <div class="pipeline-row-head">
+              <span class="pipeline-row-title">${esc(v.title)}</span>
+              ${engineBadgeHtml(v.engine)}
+            </div>
+            <div class="pipeline-row-meta">
+              <span>Published · ${esc(v.privacyStatus)}</span>
+              ${v.url ? `<a class="pipe-link" href="${esc(v.url)}" target="_blank" rel="noopener">Watch ↗</a>` : ""}
+              <button class="btn" type="button" data-pipe-open="${esc(v.id)}">Open</button>
+            </div>
+          </div>`
+        );
+      }
+      $("pipe-scheduled-list").innerHTML = rows.length ? rows.join("") : '<p class="muted-label">No scheduled releases yet.</p>';
+    }
+
+    // Active & In-Progress Builds + Persistent Runner Queue
+    const stageClass = (st) => {
+      if (st === "completed") return "stage-pill-ok";
+      if (st === "needs_attention" || st === "queued" || st === "failed_over") return "stage-pill-warn";
+      if (st === "failed" || st === "cancelled") return "stage-pill-err";
+      return "stage-pill-active";
+    };
+    const activeRunnerRuns = runnerRuns.filter((r) => !["completed", "failed", "cancelled", "failed_over"].includes(r.stage));
+    if ($("pipe-builds-count")) {
+      $("pipe-builds-count").textContent = `${activeRunnerRuns.length + activeCount} active · ${builds.length} in progress`;
+    }
+    if ($("pipe-runner-list")) {
+      const rRows = runnerRuns.slice(0, 6).map((r) => {
+        const isTerminal = ["completed", "needs_attention", "failed", "cancelled", "failed_over"].includes(r.stage);
+        const canRetry = ["needs_attention", "failed", "cancelled", "failed_over"].includes(r.stage);
+        const canCancel = !isTerminal;
+        return `<div class="pipeline-row">
+          <div class="pipeline-row-head">
+            <span class="pipeline-row-title">${esc(r.projectId)}</span>
+            <span class="pill ${stageClass(r.stage)}">${esc(r.stage)}</span>
+          </div>
+          <div class="pipeline-row-meta">
+            ${engineBadgeHtml(r.engine)}
+            <span>${esc(r.lastMessage || "")}</span>
+            ${r.gracefulPublish ? `<span class="pill stage-pill-warn">Graceful publish</span>` : ""}
+            ${r.failoverReplacementProjectId ? `<span>→ Next topic: ${esc(r.failoverReplacementProjectId)}</span>` : ""}
+            ${r.youtube && r.youtube.url ? `<a class="pipe-link" href="${esc(r.youtube.url)}" target="_blank" rel="noopener">YouTube ↗</a>` : ""}
+            ${canRetry ? `<button class="btn" type="button" data-pipe-retry="${esc(r.id)}">↻ Retry</button>` : ""}
+            ${canCancel ? `<button class="btn" type="button" data-pipe-cancel="${esc(r.id)}">✕ Cancel</button>` : ""}
+          </div>
+        </div>`;
+      });
+      $("pipe-runner-list").innerHTML = rRows.join("");
+    }
+    if ($("pipe-builds-list")) {
+      const bRows = [];
+      for (const bp of builds) {
+        const chips = (bp.clips || []).map((c, idx) =>
+          `<span class="clip-chip${c.ready ? " done" : ""}" title="${esc(c.src || c.sceneId)}">${c.ready ? "✓" : "⏳"} c${idx + 1}</span>`
+        ).join("");
+        const hasActiveRunner = runnerRuns.some((r) => r.projectId === bp.id && !["completed", "failed", "cancelled", "needs_attention", "failed_over"].includes(r.stage));
+        bRows.push(
+          `<div class="pipeline-row">
+            <div class="pipeline-row-head">
+              <span class="pipeline-row-title">${esc(bp.title)}</span>
+              ${engineBadgeHtml(bp.engine)}
+            </div>
+            <div class="pipeline-row-meta">
+              <span>${bp.clipsReady}/${bp.totalScenes} clips ready</span>
+              ${bp.latestRevision ? `<span>Latest: ${esc(bp.latestRevision)}</span>` : ""}
+              <button class="btn" type="button" data-pipe-open="${esc(bp.id)}">Open</button>
+              ${!hasActiveRunner ? `<button class="btn btn-sky" type="button" data-pipe-enqueue="${esc(bp.id)}">⚡ Auto-Finish</button>` : ""}
+            </div>
+            <div class="clip-chips">${chips}</div>
+          </div>`
+        );
+      }
+      $("pipe-builds-list").innerHTML = bRows.length ? bRows.join("") : '<p class="muted-label">All GPU/Omni projects are published or scheduled.</p>';
+    }
+
+    // Live log tail
+    if ($("pipe-live-log")) {
+      const activeRun = runnerRuns.find((r) => !["completed", "failed", "cancelled"].includes(r.stage));
+      const primaryJob = jobs.find((j) => ["running", "upscaling", "cooling"].includes(j.status)) || jobs[0];
+      if (activeRun && Array.isArray(activeRun.logs) && activeRun.logs.length) {
+        $("pipe-live-log").textContent = `[runner · ${activeRun.stage}] ${activeRun.projectId}\n${activeRun.logs.slice(-14).join("\n")}`;
+      } else if (primaryJob && Array.isArray(primaryJob.logs) && primaryJob.logs.length) {
+        $("pipe-live-log").textContent = `[${primaryJob.kind} · ${primaryJob.status}] ${primaryJob.id}\n${primaryJob.logs.slice(-14).join("\n")}`;
+      } else if (remoteJob && remoteJob.message) {
+        $("pipe-live-log").textContent = `[local-video · ${remoteJob.status}] ${remoteJob.id}\n${remoteJob.message}`;
+      } else {
+        $("pipe-live-log").textContent = "No active render log yet.";
+      }
+    }
+
+    // Idea Queue & Viewer Requests
+    if ($("pipe-ideas-list")) {
+      const iRows = [];
+      for (const it of ideas) {
+        iRows.push(
+          `<div class="pipeline-row">
+            <div class="pipeline-row-head">
+              <span class="pipeline-row-title">${esc(it.title)}</span>
+              <span class="pill">${esc(it.source || "idea")}</span>
+            </div>
+            <div class="pipeline-row-meta">
+              ${it.requestedBy ? `<span>From ${esc(it.requestedBy)}</span>` : ""}
+              ${it.viewerAngle ? `<span>${esc(it.viewerAngle)}</span>` : ""}
+              <button class="btn" type="button" data-pipe-rm-idea="${esc(it.id)}">Remove</button>
+            </div>
+          </div>`
+        );
+      }
+      for (const vr of viewerReqs.slice(0, 5)) {
+        if (ideas.some((i) => i.commentId && i.commentId === vr.commentId)) continue;
+        iRows.push(
+          `<div class="pipeline-row">
+            <div class="pipeline-row-head">
+              <span class="pipeline-row-title">${esc(vr.topicTitle || "Viewer request")}</span>
+              <span class="pill">${esc(vr.status || "queued")}</span>
+            </div>
+            <div class="pipeline-row-meta">
+              <span>${esc(vr.author || "viewer")}</span>
+              <span>${esc(vr.viewerAngle || "")}</span>
+              ${vr.youtubeUrl ? `<a class="pipe-link" href="${esc(vr.youtubeUrl)}" target="_blank" rel="noopener">Published ↗</a>` : ""}
+            </div>
+          </div>`
+        );
+      }
+      $("pipe-ideas-list").innerHTML = iRows.length
+        ? iRows.join("")
+        : '<p class="muted-label">Queue empty — 6:00 AM daily run will automatically replicate the top trending Short from our benchmark.</p>';
+    }
+  }
+
+  async function loadPipelineDashboard() {
+    if (pipelineLoading) return;
+    pipelineLoading = true;
+    try {
+      const data = await api("/api/pipeline/dashboard");
+      renderPipelineDashboard(data);
+    } finally {
+      pipelineLoading = false;
+    }
+  }
+
+  function bindPipelineEvents() {
+    const pill = $("pipeline-status-pill");
+    if (pill) {
+      pill.addEventListener("click", () => {
+        const tabBtn = $("tab-pipeline");
+        if (tabBtn) tabBtn.click();
+      });
+    }
+    const refreshBtn = $("pipeline-refresh-btn");
+    if (refreshBtn) refreshBtn.addEventListener("click", () => loadPipelineDashboard().catch((e) => showToast(e.message)));
+
+    const runBtn = $("pipeline-run-daily-btn");
+    if (runBtn) {
+      runBtn.addEventListener("click", async () => {
+        runBtn.disabled = true;
+        try {
+          const out = await api("/api/daily/run", { method: "POST", body: JSON.stringify({}) });
+          showToast(out.ok ? "Daily Omni + GTX 1070 pipeline started!" : "Daily trigger failed");
+          await loadPipelineDashboard();
+        } catch (err) {
+          showToast(`Daily run failed: ${err.message}`);
+        } finally {
+          runBtn.disabled = false;
+        }
+      });
+    }
+
+    const addForm = $("pipe-add-idea-form");
+    if (addForm) {
+      addForm.addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        const input = $("pipe-idea-title");
+        const title = input ? input.value.trim() : "";
+        if (!title) return showToast("Enter an idea title");
+        try {
+          await api("/api/daily/ideas", {
+            method: "POST",
+            body: JSON.stringify({ title, source: "manual", priority: "normal" }),
+          });
+          input.value = "";
+          showToast("Queued daily Short idea");
+          await loadPipelineDashboard();
+        } catch (err) {
+          showToast(`Queue failed: ${err.message}`);
+        }
+      });
+    }
+
+    const viewEl = $("view-pipeline");
+    if (viewEl) {
+      viewEl.addEventListener("click", async (ev) => {
+        const openBtn = ev.target.closest("[data-pipe-open]");
+        if (openBtn) {
+          const pid = openBtn.getAttribute("data-pipe-open");
+          await loadProject(pid);
+          $("tab-player").click();
+          return;
+        }
+        const rmBtn = ev.target.closest("[data-pipe-rm-idea]");
+        if (rmBtn) {
+          const id = rmBtn.getAttribute("data-pipe-rm-idea");
+          await api(`/api/daily/ideas/${encodeURIComponent(id)}`, { method: "DELETE" });
+          await loadPipelineDashboard();
+          return;
+        }
+        const enqBtn = ev.target.closest("[data-pipe-enqueue]");
+        if (enqBtn) {
+          const pid = enqBtn.getAttribute("data-pipe-enqueue");
+          enqBtn.disabled = true;
+          try {
+            await api("/api/pipeline/runs", { method: "POST", body: JSON.stringify({ projectId: pid }) });
+            showToast(`Queued '${pid}' for automated finish & schedule`);
+            await loadPipelineDashboard();
+          } catch (err) {
+            showToast(`Enqueue failed: ${err.message}`);
+            enqBtn.disabled = false;
+          }
+          return;
+        }
+        const retryBtn = ev.target.closest("[data-pipe-retry]");
+        if (retryBtn) {
+          const rid = retryBtn.getAttribute("data-pipe-retry");
+          await api(`/api/pipeline/runs/${encodeURIComponent(rid)}/retry`, { method: "POST", body: JSON.stringify({}) });
+          showToast("Pipeline run resumed");
+          await loadPipelineDashboard();
+          return;
+        }
+        const cancelBtn = ev.target.closest("[data-pipe-cancel]");
+        if (cancelBtn) {
+          const rid = cancelBtn.getAttribute("data-pipe-cancel");
+          await api(`/api/pipeline/runs/${encodeURIComponent(rid)}/cancel`, { method: "POST", body: JSON.stringify({}) });
+          showToast("Pipeline run cancelled");
+          await loadPipelineDashboard();
+        }
+      });
+    }
+
+    const burnerBtn = $("burner-btn");
+    if (burnerBtn) {
+      burnerBtn.classList.remove("btn-accent");
+    }
+
+    if (pipelinePollTimer) clearInterval(pipelinePollTimer);
+    let tick = 0;
+    pipelinePollTimer = setInterval(() => {
+      tick += 1;
+      const autoEl = $("pipeline-autorefresh");
+      const autoOn = !autoEl || autoEl.checked;
+      const pipeVisible = $("view-pipeline") && !$("view-pipeline").hidden;
+      if ((pipeVisible && autoOn) || tick % 3 === 0) {
+        loadPipelineDashboard().catch(() => {});
+      }
+    }, 5000);
+  }
+
   bindEvents();
-  Promise.all([refreshVoices(), loadProjects()]).catch(() => {});
+  bindBurnerEvents();
+  bindPipelineEvents();
+  Promise.all([refreshVoices(), loadProjects(), refreshBurnerBadge(), loadPipelineDashboard()]).catch(() => {});
 })();

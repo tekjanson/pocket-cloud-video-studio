@@ -22,7 +22,13 @@
       <button id="new-project-btn" class="btn btn-accent" type="button">+ New from Ramble</button>
     </div>
     <div class="topbar-right">
+      <button id="burner-btn" class="btn" type="button">🔥 Burner (Off)</button>
+      <button id="pipeline-status-pill" class="btn pill-btn" type="button">📡 Pipeline: checking…</button>
+      <button id="daily-btn" class="btn" type="button">🤖 Daily Slop</button>
+      <button id="github-btn" class="btn" type="button">📦 GitHub Video</button>
       <button id="voices-btn" class="btn" type="button">🎙 Voice Clone</button>
+      <button id="colab-btn" class="btn" type="button">⚡ Colab GPU</button>
+      <button id="veo-btn" class="btn btn-accent" type="button">🎥 Veo 3.1 / Flow</button>
       <button id="workbench-btn" class="btn" type="button">📋 Workbench</button>
       <button id="youtube-btn" class="btn btn-sky" type="button">▶ YouTube</button>
       <span id="gpu-pill" class="pill">Voice GPU: checking…</span>
@@ -34,9 +40,11 @@
       <div class="stage-toolbar">
         <div class="tab-group" role="tablist" aria-label="Stage view">
           <button id="tab-player" class="tab-btn active" type="button" data-tab="player">Watch Video</button>
+          <button id="tab-pipeline" class="tab-btn" type="button" data-tab="pipeline">📡 Pipeline</button>
           <button id="tab-contact" class="tab-btn" type="button" data-tab="contact">Contact Sheet</button>
           <button id="tab-thumb" class="tab-btn" type="button" data-tab="thumb">Thumbnail</button>
           <button id="tab-audit" class="tab-btn" type="button" data-tab="audit">Consistency Audit</button>
+          <button id="tab-graph" class="tab-btn" type="button" data-tab="graph">Story Graph</button>
           <button id="tab-storyboard" class="tab-btn" type="button" data-tab="storyboard">Storyboard JSON</button>
         </div>
         <div class="stage-actions">
@@ -74,6 +82,100 @@
           />
           <button id="add-feedback-btn" class="btn btn-accent" type="submit">+ Add Note</button>
         </form>
+      </div>
+
+      <div id="view-pipeline" class="stage-view pipeline-view" hidden>
+        <div class="sb-editor-bar pipeline-toolbar">
+          <div class="audit-summary-head">
+            <span id="pipe-overall-pill" class="pill">Pipeline: loading…</span>
+            <span id="pipe-updated-label" class="muted-label">Monitoring Omni 1.2 Flash + Local GPU Worker + Daily Schedule</span>
+          </div>
+          <div class="pipeline-actions">
+            <label class="inline-check" for="pipeline-autorefresh">
+              <input id="pipeline-autorefresh" type="checkbox" checked />
+              <span>Auto-refresh (5s)</span>
+            </label>
+            <button id="pipeline-refresh-btn" class="btn" type="button">↻ Refresh</button>
+            <button id="pipeline-run-daily-btn" class="btn btn-accent" type="button">▶ Run Daily Now</button>
+          </div>
+        </div>
+
+        <div class="pipeline-grid">
+          <section id="pipe-omni-card" class="pipeline-card">
+            <div class="pipeline-card-head">
+              <h3>Gemini Omni 1.2 Flash</h3>
+              <span id="pipe-omni-pill" class="pill">checking…</span>
+            </div>
+            <div class="pipeline-metric-row">
+              <span>Monthly Budget</span>
+              <strong id="pipe-omni-budget-text">—</strong>
+            </div>
+            <progress id="pipe-omni-budget-bar" class="pipeline-meter meter-omni" max="100" value="0"></progress>
+            <p id="pipe-omni-detail" class="muted-label pipeline-detail">Cloud 9:16 video engine (11:30 AM EST slot)</p>
+          </section>
+
+          <section id="pipe-gpu-card" class="pipeline-card">
+            <div class="pipeline-card-head">
+              <h3>Local GPU Worker GPU</h3>
+              <span id="pipe-gpu-pill" class="pill">checking…</span>
+            </div>
+            <div class="pipeline-metric-row">
+              <span id="pipe-gpu-temps">GPU —°C · CPU —°C · —W</span>
+              <strong id="pipe-gpu-vram-text">— / — MB</strong>
+            </div>
+            <progress id="pipe-gpu-vram-bar" class="pipeline-meter meter-gpu" max="100" value="0"></progress>
+            <div class="pipeline-metric-row pipeline-sub-row">
+              <span id="pipe-gpu-job-label">Idle</span>
+              <strong id="pipe-gpu-job-pct">0%</strong>
+            </div>
+            <progress id="pipe-gpu-job-bar" class="pipeline-meter meter-job" max="100" value="0"></progress>
+            <p id="pipe-gpu-detail" class="muted-label pipeline-detail">Local LTX-Video I2V + RealESRGAN x2 (5:30 PM EST slot)</p>
+          </section>
+
+          <section id="pipe-cadence-card" class="pipeline-card">
+            <div class="pipeline-card-head">
+              <h3>Daily Cadence &amp; Next Slots</h3>
+              <span id="pipe-burner-pill" class="pill">Burner: Off</span>
+            </div>
+            <dl id="pipe-cadence-list" class="pipeline-kv"></dl>
+          </section>
+        </div>
+
+        <div class="pipeline-two-col">
+          <section class="pipeline-card">
+            <div class="pipeline-card-head">
+              <h3>Scheduled &amp; Recent YouTube Releases</h3>
+              <span id="pipe-scheduled-count" class="muted-label">0 scheduled</span>
+            </div>
+            <div id="pipe-scheduled-list" class="pipeline-list"></div>
+          </section>
+
+          <section class="pipeline-card">
+            <div class="pipeline-card-head">
+              <h3>Active &amp; In-Progress Renders</h3>
+              <span id="pipe-builds-count" class="muted-label">0 active</span>
+            </div>
+            <div id="pipe-runner-list" class="pipeline-list"></div>
+            <div id="pipe-builds-list" class="pipeline-list"></div>
+            <div class="agy-log-wrap pipeline-log-wrap">
+              <div class="agy-log-head">Live Render Log Tail</div>
+              <pre id="pipe-live-log" class="agy-log pipe-log">No active render log yet.</pre>
+            </div>
+          </section>
+        </div>
+
+        <section class="pipeline-card">
+          <div class="pipeline-card-head">
+            <h3>Idea Queue &amp; Viewer Requests</h3>
+            <span id="pipe-ideas-count" class="muted-label">Viewer requests first → Trending Shorts fallback</span>
+          </div>
+          <form id="pipe-add-idea-form" class="pipe-idea-form">
+            <label for="pipe-idea-title" class="sr-only">Queue a daily Short idea</label>
+            <input id="pipe-idea-title" type="text" placeholder="Queue an upcoming Short idea (e.g. Immortal Jellyfish Rewinds Its Age)…" />
+            <button id="pipe-add-idea-btn" class="btn btn-sky" type="submit">+ Queue Idea</button>
+          </form>
+          <div id="pipe-ideas-list" class="pipeline-list"></div>
+        </section>
       </div>
 
       <div id="view-contact" class="stage-view" hidden>
@@ -115,6 +217,62 @@
             </thead>
             <tbody id="audit-matrix-body"></tbody>
           </table>
+        </div>
+        <section class="qa-section" aria-label="Random-sampling QA spot-check">
+          <div class="sb-editor-bar">
+            <div class="audit-summary-head">
+              <strong>Random-Sampling QA (Bullshit Detector)</strong>
+              <span id="qa-verdict-pill" class="pill">Not sampled yet</span>
+              <span id="qa-metrics-summary" class="muted-label">Run Random QA to spot-check frames, motion, audio &amp; sync across the finished video.</span>
+            </div>
+            <div class="qa-actions">
+              <button id="run-qa-btn" class="btn btn-accent" type="button">🎲 Run Random QA</button>
+              <button id="run-qa-agent-btn" class="btn btn-sky" type="button">🕵️ Deep AI QA Agent</button>
+            </div>
+          </div>
+          <div id="qa-findings-list" class="audit-list"></div>
+          <div id="qa-samples-grid" class="qa-samples-grid"></div>
+        </section>
+      </div>
+
+      <div id="view-graph" class="stage-view graph-view" hidden>
+        <div class="graph-toolbar">
+          <div class="graph-toolbar-left">
+            <span id="graph-score-pill" class="pill">Graph: —</span>
+            <span id="graph-stats-label" class="muted-label">Select a project to inspect how spoken cues, characters, actions, props, and SFX interrelate.</span>
+          </div>
+          <div class="graph-toolbar-right">
+            <button id="graph-rebuild-btn" class="btn" type="button">↻ Auto-Refresh Graph</button>
+            <button id="graph-save-btn" class="btn btn-sky" type="button">Save Story Graph</button>
+          </div>
+        </div>
+
+        <div class="graph-fed-box">
+          <div class="graph-fed-head">
+            <strong>Federated Pocket Cloud Knowledge Graph Links</strong>
+            <span class="muted-label">Lightweight pointers only — keeps per-frame video details out of the main house graph</span>
+          </div>
+          <div id="graph-fed-links" class="graph-fed-pills"></div>
+          <div class="graph-fed-row">
+            <input id="graph-fed-search" type="search" placeholder="Search main Knowledge Graph (e.g. solar, shed, proxy, waymark)..." aria-label="Search main Pocket Cloud Knowledge Graph" />
+            <button id="graph-fed-search-btn" class="btn" type="button">Search Main KG</button>
+          </div>
+          <div id="graph-fed-results" class="graph-fed-results"></div>
+        </div>
+
+        <div id="graph-svg-wrap" class="graph-svg-wrap">
+          <div class="empty-stage">Story graph will appear here once a project is selected.</div>
+        </div>
+
+        <div class="graph-lower-grid">
+          <div id="graph-inspector" class="graph-inspector-box">
+            <h3>Node &amp; Edge Inspector</h3>
+            <p class="muted-label">Click any node in the graph to inspect its timing, edit properties, jump to the video moment, or wire new relationships.</p>
+          </div>
+          <div class="graph-inspector-box">
+            <h3>Interrelation Coherence Audit</h3>
+            <div id="graph-audit-list" class="graph-audit-list"></div>
+          </div>
         </div>
       </div>
 
@@ -306,12 +464,23 @@
         <button id="close-youtube-modal" class="btn" type="button">Close</button>
       </div>
       <div id="yt-status-box" class="yt-box">Checking YouTube connection…</div>
-      <div id="yt-connect-section" class="form-grid" hidden>
+      <div class="form-grid mt-gap">
+        <label for="yt-account-select">Active YouTube Channel</label>
+        <div class="yt-account-row">
+          <select id="yt-account-select"></select>
+          <button id="yt-set-default-btn" class="btn" type="button">Set as Default</button>
+        </div>
+      </div>
+      <div id="yt-connect-section" class="form-grid mt-gap">
+        <label for="yt-account-email">Google Email (login hint for new/switching account)</label>
+        <input id="yt-account-email" type="email" placeholder="creator@example.com" />
+        <label for="yt-account-label">Channel Label</label>
+        <input id="yt-account-label" type="text" placeholder="AI Slop of the Day" />
         <label for="yt-client-id">Google OAuth Client ID (optional — auto-detected from Waymark)</label>
         <input id="yt-client-id" type="text" placeholder="Auto-detected if blank (xxx.apps.googleusercontent.com)" />
         <label for="yt-client-secret">Google OAuth Client Secret (optional — auto-detected)</label>
         <input id="yt-client-secret" type="password" placeholder="Auto-detected if blank" />
-        <button id="yt-connect-btn" class="btn btn-sky" type="button">Connect YouTube Channel</button>
+        <button id="yt-connect-btn" class="btn btn-sky" type="button">Connect / Authorize YouTube Account</button>
       </div>
       <div id="yt-auth-step" class="yt-auth-step form-grid" hidden>
         <div class="yt-auth-actions">
@@ -332,6 +501,505 @@
         <label for="yt-tags">Tags (comma-separated)</label>
         <input id="yt-tags" type="text" value="PocketCloud, Homelab, SelfHosted, AI" />
         <button id="yt-publish-btn" class="btn btn-accent" type="button">Upload Current Revision to YouTube</button>
+      </div>
+      <fieldset class="brand-loop-box form-grid mt-gap">
+        <legend>Self-Marketing Closing Loop (End-of-Video GitHub CTA)</legend>
+        <label for="brand-github-handle">GitHub Handle</label>
+        <input id="brand-github-handle" type="text" placeholder="your-github-handle" />
+        <label for="brand-repo-url">Default Repo URL</label>
+        <input id="brand-repo-url" type="url" placeholder="https://github.com/your-handle/your-repo" />
+        <label for="brand-spoken-handle">Spoken TTS Pronunciation</label>
+        <input id="brand-spoken-handle" type="text" placeholder="how your voice clone says your handle" />
+        <button id="brand-save-btn" class="btn btn-sky" type="button">Save Closing-Loop Branding</button>
+      </fieldset>
+    </div>
+  </dialog>
+
+  <!-- Daily Slop / Topic-of-the-Day Research Pipeline Modal -->
+  <dialog id="daily-modal" class="modal">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <h2>Daily Slop — Internet Research Pipeline</h2>
+        <button id="close-daily-modal" class="btn" type="button">Close</button>
+      </div>
+      <div class="form-grid">
+        <label for="daily-topic">Topic / Interest of the Day</label>
+        <input id="daily-topic" type="text" placeholder="e.g. AI, robotics, weird tech & self-hosted breakthroughs" />
+
+        <div class="check-row">
+          <label class="check-item" for="daily-fmt-short">
+            <input id="daily-fmt-short" type="checkbox" checked />
+            <span>9:16 YouTube Short</span>
+          </label>
+          <label class="check-item" for="daily-fmt-long">
+            <input id="daily-fmt-long" type="checkbox" checked />
+            <span>16:9 Long-Form Video</span>
+          </label>
+          <label class="check-item" for="daily-auto-publish">
+            <input id="daily-auto-publish" type="checkbox" checked />
+            <span>Auto-publish after strict audit</span>
+          </label>
+        </div>
+
+        <div class="form-row">
+          <div>
+            <label for="daily-account">Target YouTube Channel</label>
+            <select id="daily-account"></select>
+          </div>
+          <div>
+            <label for="daily-privacy">Publish Privacy</label>
+            <select id="daily-privacy">
+              <option value="public" selected>Public (Live on Channel)</option>
+              <option value="unlisted">Unlisted Draft</option>
+              <option value="private">Private Draft</option>
+            </select>
+          </div>
+          <div>
+            <label for="daily-voice">Narrator Voice</label>
+            <select id="daily-voice"></select>
+          </div>
+        </div>
+
+        <label for="daily-short-engine">Shorts Visual Engine</label>
+        <select id="daily-short-engine">
+          <option value="hybrid-local-paper" selected>Local GPU + 2D Paper Craft (Signature Style · $0 Cloud)</option>
+          <option value="local-video">GPU host Local GPU I2V Only (GTX 1070 · $0 Cloud)</option>
+          <option value="layered-2d">2D Paper Craft &amp; Articulated Sprites Only (Fast Local · $0 Cloud)</option>
+          <option value="omni-video">Gemini Omni 1.2 Flash (Cloud Paid · Optional)</option>
+        </select>
+
+        <div class="check-row">
+          <label class="check-item" for="daily-paired-loop">
+            <input id="daily-paired-loop" type="checkbox" />
+            <span>Paired Omni-vs-Local self-improvement duel (only when Shorts engine is Omni)</span>
+          </label>
+        </div>
+
+        <label for="daily-challenger-engine">Local Challenger Engine</label>
+        <select id="daily-challenger-engine">
+          <option value="auto" selected>Auto (GPU host Local I2V :8883 when online · Layered 2D fallback)</option>
+          <option value="local-video">GPU host Local I2V (LTX-Video :8883)</option>
+          <option value="layered-2d">Layered 2D Sprites (Fallback)</option>
+        </select>
+
+        <div class="check-row">
+          <label class="check-item" for="daily-publish-challenger">
+            <input id="daily-publish-challenger" type="checkbox" checked />
+            <span>Dual YouTube upload (publish BOTH Omni Gold &amp; Local Challenger for real A/B telemetry)</span>
+          </label>
+        </div>
+
+        <label for="daily-sources">Extra Subreddits or RSS/Atom URLs (one per line, e.g. r/LocalLLaMA)</label>
+        <textarea id="daily-sources" rows="3" placeholder="r/LocalLLaMA&#10;r/singularity&#10;https://simonwillison.net/atom/everything/"></textarea>
+
+        <div class="modal-foot">
+          <button id="daily-save-btn" class="btn" type="button">Save Defaults</button>
+          <button id="daily-research-btn" class="btn btn-sky" type="button">🔎 Preview Research</button>
+          <button id="daily-run-btn" class="btn btn-accent" type="button">🚀 Run Pipeline Now</button>
+        </div>
+      </div>
+
+      <h3 class="mt-gap">Fresh Internet Research</h3>
+      <div id="daily-research-list" class="daily-list"></div>
+
+      <h3 class="mt-gap">Recent Automated Runs</h3>
+      <div id="daily-history-list" class="daily-list"></div>
+    </div>
+  </dialog>
+
+  <!-- GitHub Repo -> YouTube Video & Changelog Modal -->
+  <dialog id="github-modal" class="modal">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <h2>GitHub Repo → YouTube Video &amp; Changelog</h2>
+        <button id="close-github-modal" class="btn" type="button">Close</button>
+      </div>
+      <div class="form-grid">
+        <label for="gh-repo-input">GitHub Repository URL or slug (one per line for Multi-Repo Digest)</label>
+        <textarea id="gh-repo-input" rows="2" placeholder="owner/repo or https://github.com/owner/repo&#10;(add multiple lines for Digest mode)"></textarea>
+
+        <div class="form-row">
+          <div>
+            <label for="gh-mode">Video Mode</label>
+            <select id="gh-mode">
+              <option value="overview">Repo Explainer (What it is &amp; how it works)</option>
+              <option value="changelog">Video Changelog (Releases &amp; commit diff)</option>
+              <option value="coach">Tool Coach (Hands-on setup &amp; workflow)</option>
+              <option value="digest">Multi-Repo Digest (Batch learning)</option>
+            </select>
+          </div>
+          <div>
+            <label for="gh-focus">Learning / Coaching Focus (optional)</label>
+            <input id="gh-focus" type="text" placeholder="e.g. plugin architecture, CLI flags, v2 migration" />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div>
+            <label for="gh-from-ref">Compare From Tag / Commit (optional)</label>
+            <input id="gh-from-ref" type="text" placeholder="e.g. v1.4.0 (auto-detects latest release diff)" />
+          </div>
+          <div>
+            <label for="gh-to-ref">Compare To Tag / Branch (optional)</label>
+            <input id="gh-to-ref" type="text" placeholder="e.g. v1.5.0 or main" />
+          </div>
+        </div>
+
+        <div class="check-row">
+          <label class="check-item" for="gh-fmt-long">
+            <input id="gh-fmt-long" type="checkbox" checked />
+            <span>16:9 Long-Form Video</span>
+          </label>
+          <label class="check-item" for="gh-fmt-short">
+            <input id="gh-fmt-short" type="checkbox" />
+            <span>9:16 YouTube Short</span>
+          </label>
+          <label class="check-item" for="gh-auto-publish">
+            <input id="gh-auto-publish" type="checkbox" />
+            <span>Auto-publish after strict audit</span>
+          </label>
+        </div>
+
+        <div class="form-row">
+          <div>
+            <label for="gh-account">Target YouTube Channel</label>
+            <select id="gh-account"></select>
+          </div>
+          <div>
+            <label for="gh-privacy">Publish Privacy</label>
+            <select id="gh-privacy">
+              <option value="unlisted" selected>Unlisted Draft (Review first)</option>
+              <option value="private">Private Draft</option>
+              <option value="public">Public (Live on Channel)</option>
+            </select>
+          </div>
+          <div>
+            <label for="gh-voice">Narrator Voice</label>
+            <select id="gh-voice"></select>
+          </div>
+        </div>
+
+        <div class="modal-foot">
+          <button id="gh-save-btn" class="btn" type="button">Save Defaults</button>
+          <button id="gh-watch-add-btn" class="btn" type="button">+ Watch Repo</button>
+          <button id="gh-inspect-btn" class="btn btn-sky" type="button">🔎 Inspect Repo</button>
+          <button id="gh-run-btn" class="btn btn-accent" type="button">🚀 Generate Video</button>
+        </div>
+      </div>
+
+      <h3 class="mt-gap">Repository Inspection Preview</h3>
+      <div id="gh-preview-box" class="daily-list">
+        <div class="daily-item">Paste a GitHub repo above and click Inspect Repo to preview README, releases, and diff highlights.</div>
+      </div>
+
+      <div class="gh-section-head mt-gap">
+        <h3>Watched Repositories</h3>
+        <button id="gh-watch-check-btn" class="btn" type="button">↻ Check Updates</button>
+      </div>
+      <div id="gh-watchlist" class="daily-list"></div>
+
+      <h3 class="mt-gap">Recent GitHub Video Runs</h3>
+      <div id="gh-history-list" class="daily-list"></div>
+    </div>
+  </dialog>
+
+  <!-- Google Colab GPU Burst Render Modal -->
+  <dialog id="colab-modal" class="modal">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <h2>Google Colab GPU Burst Renderer</h2>
+        <button id="close-colab-modal" class="btn" type="button">Close</button>
+      </div>
+
+      <div id="colab-status-box" class="yt-box">Checking Google Colab CLI &amp; authentication…</div>
+
+      <div class="form-grid">
+        <div class="modal-foot">
+          <button id="colab-refresh-btn" class="btn" type="button">↻ Refresh Status</button>
+          <button id="colab-connect-btn" class="btn btn-sky" type="button">Connect Google Colab</button>
+          <button id="colab-stop-btn" class="btn" type="button">■ Stop Active VM</button>
+        </div>
+
+        <div id="colab-auth-step" class="yt-auth-step form-grid" hidden>
+          <div class="yt-auth-actions">
+            <a id="colab-auth-link" class="btn btn-accent yt-auth-link" href="#" target="_blank" rel="noopener noreferrer">Open Google Colab OAuth Page</a>
+            <button id="colab-copy-auth-btn" class="btn" type="button">Copy Auth URL</button>
+          </div>
+          <label for="colab-code-input">Paste Google authorization code (or full redirect URL)</label>
+          <input id="colab-code-input" type="text" placeholder="4/0A... or https://sdk.cloud.google.com/applicationdefaultauthcode.html?code=..." />
+          <button id="colab-exchange-btn" class="btn btn-sky" type="button">Complete Colab Sign-In</button>
+        </div>
+
+        <h3 class="mt-gap">Batch Render Project Clips</h3>
+        <div class="form-row">
+          <div>
+            <label for="colab-gpu">Colab GPU Shape</label>
+            <select id="colab-gpu">
+              <option value="G4" selected>NVIDIA G4 / RTX PRO 6000 (96 GB · Blackwell Flagship)</option>
+              <option value="H100">NVIDIA H100 (80 GB · Flagship Speed &amp; Quality)</option>
+              <option value="A100">NVIDIA A100 (40/80 GB · Flagship)</option>
+              <option value="L4">NVIDIA L4 (24 GB · Fast &amp; Efficient)</option>
+              <option value="T4">NVIDIA T4 (16 GB · Budget)</option>
+            </select>
+          </div>
+          <div>
+            <label for="colab-engine">Video Generation Engine</label>
+            <select id="colab-engine">
+              <option value="ltx2-i2v" selected>LTX-2 19B I2V (Native Speech + Lip-Sync + Video · H100/A100)</option>
+              <option value="wan22-i2v">Wan 2.2 27B MoE I2V (Cinema Photorealism · H100/A100)</option>
+              <option value="ltx2-t2v">LTX-2 19B Text-to-Video+Audio (H100/A100)</option>
+              <option value="ltx-i2v">LTX-Video 2B I2V (Legacy Fast · L4)</option>
+              <option value="wan-i2v">Wan 2.1 14B I2V (Legacy · A100/L4)</option>
+              <option value="ltx-t2v">LTX-Video 2B Text-to-Video (Legacy)</option>
+              <option value="wan-t2v">Wan 2.1 14B T2V (Legacy)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="check-row">
+          <label class="check-item" for="colab-force">
+            <input id="colab-force" type="checkbox" />
+            <span>Re-render existing cached clips</span>
+          </label>
+          <label class="check-item" for="colab-keep">
+            <input id="colab-keep" type="checkbox" />
+            <span>Keep Colab VM running after batch</span>
+          </label>
+        </div>
+
+        <div class="modal-foot">
+          <button id="colab-render-btn" class="btn btn-accent" type="button">🎬 Render Colab Clips for Active Project</button>
+        </div>
+      </div>
+
+      <div class="agy-log-wrap">
+        <div class="agy-log-head">Colab GPU Render Progress</div>
+        <pre id="colab-progress-log" class="agy-log">Ready.</pre>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Quota-Paced Token Burner Modal -->
+  <dialog id="burner-modal" class="modal">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <h2>Quota-Paced Token Burner</h2>
+        <button id="close-burner-modal" class="btn" type="button">Close</button>
+      </div>
+
+      <div id="burner-plan-box" class="yt-box">Loading AGY quota usage &amp; burn plan…</div>
+
+      <div id="burner-pools-grid" class="burner-pools-grid"></div>
+
+      <div class="modal-foot burner-actions">
+        <button id="burner-start-btn" class="btn btn-accent" type="button">▶ Start Burning</button>
+        <button id="burner-stop-btn" class="btn" type="button">■ Stop</button>
+        <button id="burner-spin-btn" class="btn btn-sky" type="button">⚡ Spin Once Now</button>
+        <button id="burner-dryrun-btn" class="btn" type="button">Dry Run Plan</button>
+        <button id="burner-pin-current-btn" class="btn" type="button">Pin Current Video</button>
+        <button id="burner-refresh-btn" class="btn" type="button">↻ Refresh Usage</button>
+      </div>
+
+      <div id="burner-active-box" class="burner-active-box"></div>
+
+      <h3 class="mt-gap">Quota Pacing &amp; Quality Settings</h3>
+      <div class="form-grid">
+        <div class="form-row">
+          <div>
+            <label for="burner-reserve-weekly">Weekly Reserve (%)</label>
+            <input id="burner-reserve-weekly" type="number" min="0" max="80" step="1" value="6" />
+          </div>
+          <div>
+            <label for="burner-reserve-5h">5-Hour Reserve (%)</label>
+            <input id="burner-reserve-5h" type="number" min="0" max="80" step="1" value="10" />
+          </div>
+          <div>
+            <label for="burner-min-reserve">Hard Floor (%)</label>
+            <input id="burner-min-reserve" type="number" min="0" max="25" step="1" value="2" />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div>
+            <label for="burner-sprint-hours">Weekly Sprint Window (hrs)</label>
+            <input id="burner-sprint-hours" type="number" min="1" max="168" step="1" value="24" />
+          </div>
+          <div>
+            <label for="burner-min-spins">Min Spins / Video</label>
+            <input id="burner-min-spins" type="number" min="1" max="12" step="1" value="3" />
+          </div>
+          <div>
+            <label for="burner-max-spins">Max Spins / Video</label>
+            <input id="burner-max-spins" type="number" min="1" max="20" step="1" value="6" />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div>
+            <label for="burner-perfection">Perfection Score Target</label>
+            <input id="burner-perfection" type="number" min="60" max="100" step="1" value="95" />
+          </div>
+          <div>
+            <label for="burner-format">Default New Video Format</label>
+            <select id="burner-format">
+              <option value="9:16">9:16 YouTube Shorts</option>
+              <option value="16:9">16:9 Long-Form</option>
+            </select>
+          </div>
+          <div>
+            <label for="burner-pinned-id">Pinned Project ID</label>
+            <input id="burner-pinned-id" type="text" placeholder="(auto-select)" />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div>
+            <label for="burner-min-surplus">Min Weekly Surplus (%)</label>
+            <input id="burner-min-surplus" type="number" min="-50" max="50" step="1" value="2" />
+          </div>
+          <div>
+            <label for="burner-cross-pool-buffer">Cross-Pool Buffer (%)</label>
+            <input id="burner-cross-pool-buffer" type="number" min="0" max="30" step="1" value="5" />
+          </div>
+        </div>
+
+        <div class="check-row">
+          <label class="check-item" for="burner-conserve-deficit">
+            <input id="burner-conserve-deficit" type="checkbox" checked />
+            <span>Conserve on Weekly Deficit</span>
+          </label>
+          <label class="check-item" for="burner-pool-gemini">
+            <input id="burner-pool-gemini" type="checkbox" checked />
+            <span>Gemini Pool</span>
+          </label>
+          <label class="check-item" for="burner-pool-claude">
+            <input id="burner-pool-claude" type="checkbox" checked />
+            <span>Claude Pool</span>
+          </label>
+          <label class="check-item" for="burner-src-daily">
+            <input id="burner-src-daily" type="checkbox" checked />
+            <span>Auto: Daily Research</span>
+          </label>
+          <label class="check-item" for="burner-src-aquarium">
+            <input id="burner-src-aquarium" type="checkbox" checked />
+            <span>Auto: Tank Comedy</span>
+          </label>
+          <label class="check-item" for="burner-yield">
+            <input id="burner-yield" type="checkbox" checked />
+            <span>Yield to Interactive</span>
+          </label>
+          <label class="check-item" for="burner-polish-first">
+            <input id="burner-polish-first" type="checkbox" checked />
+            <span>Polish Drafts First</span>
+          </label>
+          <label class="check-item" for="burner-autopublish">
+            <input id="burner-autopublish" type="checkbox" />
+            <span>Auto-Publish (Unlisted)</span>
+          </label>
+        </div>
+
+        <div class="modal-foot">
+          <button id="burner-save-cfg-btn" class="btn btn-sky" type="button">Save Burner Settings</button>
+        </div>
+      </div>
+
+      <h3 class="mt-gap">Video Topic Queue</h3>
+      <div class="form-grid">
+        <div class="form-row">
+          <input id="burner-topic-title" type="text" aria-label="Queued topic title" placeholder="Topic title (e.g. Pistol shrimp plasma snap)" />
+          <select id="burner-topic-format" aria-label="Queued topic format">
+            <option value="9:16">9:16 Short</option>
+            <option value="16:9">16:9 Long-Form</option>
+          </select>
+        </div>
+        <textarea id="burner-topic-ramble" rows="2" aria-label="Queued topic notes" placeholder="Optional talking points, key facts, or constraints…"></textarea>
+        <div class="modal-foot">
+          <button id="burner-add-topic-btn" class="btn" type="button">+ Queue Topic</button>
+        </div>
+      </div>
+      <div id="burner-queue-list" class="daily-list"></div>
+
+      <h3 class="mt-gap">Recent Spin History</h3>
+      <div id="burner-history-list" class="daily-list"></div>
+    </div>
+  </dialog>
+
+  <!-- Google Veo 3.1 / Google Flow Studio Modal -->
+  <dialog id="veo-modal" class="modal">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <h2>Google Veo 3.1 &amp; Google Flow Studio</h2>
+        <button id="close-veo-modal" class="btn" type="button">Close</button>
+      </div>
+
+      <div class="veo-section-head">
+        <h3>Google Flow (Included in Google AI Ultra)</h3>
+        <div class="modal-foot">
+          <a class="btn btn-accent" href="https://labs.google/flow" target="_blank" rel="noopener noreferrer">Open Google Flow ↗</a>
+          <button id="veo-copy-all-btn" class="btn btn-sky" type="button">Copy All Scene Prompts</button>
+          <button id="veo-build-final-btn" class="btn" type="button">🎬 Build Final 1080p</button>
+        </div>
+      </div>
+      <div id="veo-scenes-list" class="veo-scenes-grid"></div>
+
+      <h3 class="mt-gap">Direct Veo 3.1 API (1-Click Automated Batch)</h3>
+      <div id="veo-status-box" class="yt-box">Checking Veo 3.1 API configuration…</div>
+
+      <div class="form-grid mt-gap">
+        <label for="veo-api-key">Gemini API Key (from <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">aistudio.google.com/apikey</a>)</label>
+        <div class="form-row">
+          <input id="veo-api-key" type="password" placeholder="AQ... or AIza... (stored locally with 0600 permissions)" autocomplete="off" />
+          <div class="modal-foot">
+            <button id="veo-save-key-btn" class="btn btn-sky" type="button">Save Key</button>
+            <button id="veo-clear-key-btn" class="btn" type="button">Clear Key</button>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div>
+            <label for="veo-model">Veo Model</label>
+            <select id="veo-model">
+              <option value="gemini-omni-1.2-flash" selected>Gemini Omni 1.2 Flash (Native Video + Dialogue + Audio · Recommended)</option>
+              <option value="gemini-omni-1.1-flash">Gemini Omni 1.1 Flash</option>
+              <option value="gemini-omni-flash-preview">Gemini Omni Flash Preview</option>
+              <option value="veo-3.1-generate-preview">Veo 3.1 Preview (Legacy Vertex/LRO)</option>
+              <option value="veo-3.1-fast-generate-preview">Veo 3.1 Fast Preview (Legacy)</option>
+              <option value="veo-3.0-generate-001">Veo 3.0 Standard (Legacy)</option>
+              <option value="veo-3.0-fast-generate-001">Veo 3.0 Fast (Legacy)</option>
+            </select>
+          </div>
+          <div>
+            <label for="veo-resolution">Resolution</label>
+            <select id="veo-resolution">
+              <option value="720p" selected>720p (4s / 6s / 8s per shot)</option>
+              <option value="1080p">1080p Full HD (8s per shot)</option>
+            </select>
+          </div>
+        </div>
+
+        <label for="veo-budget-usd">Monthly Budget Cap (USD · auto-resets monthly)</label>
+        <div class="form-row">
+          <input id="veo-budget-usd" type="number" min="0" max="500" step="5" value="35" />
+          <div class="modal-foot">
+            <button id="veo-save-budget-btn" class="btn" type="button">Save Budget</button>
+          </div>
+        </div>
+
+        <div class="check-row">
+          <label class="check-item" for="veo-force">
+            <input id="veo-force" type="checkbox" />
+            <span>Re-render existing cached clips</span>
+          </label>
+        </div>
+
+        <div class="modal-foot">
+          <button id="veo-render-btn" class="btn btn-accent" type="button">🎥 Render All Scenes via Veo 3.1 API</button>
+        </div>
+      </div>
+
+      <div class="agy-log-wrap">
+        <div class="agy-log-head">Veo 3.1 Render Progress</div>
+        <pre id="veo-progress-log" class="agy-log">Ready.</pre>
       </div>
     </div>
   </dialog>
