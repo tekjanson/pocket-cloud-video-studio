@@ -611,6 +611,10 @@ test("analyzeOwnShorts reads description/tags from full project and getBreakoutB
     assert.equal(alertCodes.includes("zero-hashtag-packaging"), false, `unexpected zero-hashtag-packaging in ${alertCodes.join(",")}`);
     assert.equal(alertCodes.includes("recent-duration-below-floor"), false, `unpublished 5s demo should not drag recentDuration (${brief.ownChannelAudit.recentSummary.medianDurationSec}s)`);
     assert.ok(brief.ownChannelAudit.recentSummary.medianDurationSec >= 26);
+    assert.ok(brief.ownChannelAudit.topVideos.length > 0);
+    assert.ok(brief.ownChannelAudit.topVideos.every((v) => v.isPublished), "topVideos should only include published Shorts");
+    assert.ok(brief.ownChannelAudit.bottomVideos.length > 0);
+    assert.ok(brief.ownChannelAudit.bottomVideos.every((v) => v.isPublished), "bottomVideos should only include published Shorts");
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

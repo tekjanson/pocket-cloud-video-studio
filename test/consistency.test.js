@@ -1145,7 +1145,55 @@ test("auditBuild calibrates vis-motion-jitter for deliberate paper-craft cadence
       true,
       `extreme strobe MUST still fail vis-motion-jitter: ${JSON.stringify(strobeRes.checks)}`
     );
+
+    // 3. Paper-craft with subharmonic tactile boil (7.5fps inside 15fps cadence) + dom.craft shot cuts passes mild boil while still catching extreme strobe
+    fs.writeFileSync(
+      path.join(sceneDir, "vh1.dom.json"),
+      JSON.stringify({
+        domErrors: [],
+        craft: {
+          cadence: { fps: 15 },
+          boil: { fps: 7.5, strength: 0.42 },
+          shots: [{ shotId: "cu", atSec: 1.4 }],
+          hitStops: [],
+        },
+        craftSoul: { metrics: { cadenceFps: 15, boilFps: 7.5 } },
+      })
+    );
+    const boilRes = auditBuild({
+      project: { id: "pc", audioCacheDir: audioDir, sceneCacheDir: sceneDir, buildsDir, storyboard: sbPaper },
+      revision: "v1",
+      ffmpegBin,
+      skipVisualFrames: false,
+    });
+    assert.equal(
+      boilRes.checks.some((c) => c.id === "vis-motion-jitter-s1" && c.severity === "fail"),
+      true,
+      `extreme strobe with boil telemetry MUST still fail vis-motion-jitter: ${JSON.stringify(boilRes.checks)}`
+    );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test("auditStoryboard stem matching aligns morphological variants like survive <-> survivor", () => {
+  const { auditStoryboard } = require("../lib/consistency-auditor");
+  const res = auditStoryboard({
+    title: "Lizard Survives",
+    format: "9:16",
+    closingLoop: { enabled: false },
+    scenes: [
+      {
+        id: "s06-loop-payoff",
+        chapter: "Loop Payoff",
+        narration: "That's a huge price to survive—pretty neat trick, right? Watch.",
+        visual: { type: "local-video", title: "Desert Survivor", src: "clip-06.mp4", keyframe: "kf-06.jpg" },
+      },
+    ],
+  });
+  assert.equal(
+    res.checks.some((c) => c.id === "story-visual-s06-loop-payoff" && c.severity === "fail"),
+    false,
+    `Expected survive <-> survivor stem match to avoid story-visual hard fail: ${JSON.stringify(res.checks)}`
+  );
 });

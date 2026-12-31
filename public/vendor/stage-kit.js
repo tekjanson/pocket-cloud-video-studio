@@ -1271,6 +1271,42 @@
       });
     }
 
+    const sceneOv = getAnimationOverrides();
+    const camOv = sceneOv && sceneOv.camera && typeof sceneOv.camera === "object" ? sceneOv.camera : null;
+    const baseShotsSnapshot = resolved.map((s) => ({ id: s.id, atSec: s.atSec, scale: s.scale, x: s.x, y: s.y, originX: s.originX, originY: s.originY, subjectFillPct: s.subjectFillPct }));
+    const insCam = ensureInspector();
+    if (!insCam.camera.shots.length || !camOv) {
+      insCam.camera.shots = baseShotsSnapshot;
+    }
+    if (camOv && Array.isArray(camOv.shots) && camOv.shots.length > 0) {
+      const ovShots = camOv.shots.map((sh, idx) => ({
+        id: String(sh.id || `ov-shot-${idx + 1}`),
+        atSec: clamp(Number(sh.atSec) || 0, 0, durationSec),
+        scale: Number.isFinite(Number(sh.scale)) ? Number(sh.scale) : 1.0,
+        subjectFillPct: Number.isFinite(Number(sh.subjectFillPct)) ? Number(sh.subjectFillPct) : undefined,
+        x: Number.isFinite(Number(sh.x)) ? Number(sh.x) : 0,
+        y: Number.isFinite(Number(sh.y)) ? Number(sh.y) : 0,
+        originX: Number.isFinite(Number(sh.originX)) ? Number(sh.originX) : 50,
+        originY: Number.isFinite(Number(sh.originY)) ? Number(sh.originY) : 50,
+        panX: Number(sh.panX) || 0,
+        panY: Number(sh.panY) || 0,
+        panScale: Number(sh.panScale) || 0,
+        bgId: sh.bgId || null,
+        showIds: Array.isArray(sh.showIds) ? sh.showIds : null,
+        hideIds: Array.isArray(sh.hideIds) ? sh.hideIds : null,
+      }));
+      if (camOv.mode === "merge") {
+        const byId = {};
+        resolved.forEach((r) => { byId[r.id] = r; });
+        ovShots.forEach((oSh) => { byId[oSh.id] = Object.assign({}, byId[oSh.id] || {}, oSh); });
+        resolved.length = 0;
+        Object.values(byId).forEach((v) => resolved.push(v));
+      } else {
+        resolved.length = 0;
+        ovShots.forEach((v) => resolved.push(v));
+      }
+    }
+
     resolved.sort((a, b) => a.atSec - b.atSec);
     if (!resolved.length) {
       resolved.push({ id: "wide-default", atSec: 0, scale: 1, x: 0, y: 0, originX: 50, originY: 50, panX: 0, panY: 0, panScale: 0 });
@@ -1294,8 +1330,17 @@
       });
       renderScale = sc * (1 + (springVal - 1) * 0.2);
     }
-    const tx = active.x + active.panX * shotProg;
-    const ty = active.y + active.panY * shotProg;
+    let tx = active.x + active.panX * shotProg;
+    let ty = active.y + active.panY * shotProg;
+    if (camOv) {
+      if (Number.isFinite(Number(camOv.scaleMult))) renderScale *= Number(camOv.scaleMult);
+      if (Number.isFinite(Number(camOv.offsetX))) tx += Number(camOv.offsetX);
+      if (Number.isFinite(Number(camOv.offsetY))) ty += Number(camOv.offsetY);
+    }
+    insCam.camera.activeShotId = active.id;
+    insCam.camera.activeScale = Number(renderScale.toFixed(3));
+    insCam.camera.activeX = Number(tx.toFixed(1));
+    insCam.camera.activeY = Number(ty.toFixed(1));
 
     if (stageEl && stageEl.style) {
       stageEl.style.transformOrigin = active.originX + "% " + active.originY + "%";
@@ -1660,6 +1705,7 @@
         worldProps: {},
         physics: {},
         craft: { cadence: null, boil: null, expressions: {}, overshoots: [], hitStops: [], shots: [] },
+        celActors: {},
         depthPlanes: [],
       };
     } else {
@@ -1671,7 +1717,9 @@
       if (!host.__STAGE_TELEMETRY__.worldProps) host.__STAGE_TELEMETRY__.worldProps = {};
       if (!host.__STAGE_TELEMETRY__.physics) host.__STAGE_TELEMETRY__.physics = {};
       if (!host.__STAGE_TELEMETRY__.craft) host.__STAGE_TELEMETRY__.craft = { cadence: null, boil: null, expressions: {}, overshoots: [], hitStops: [], shots: [] };
+      if (!host.__STAGE_TELEMETRY__.celActors) host.__STAGE_TELEMETRY__.celActors = {};
     }
+    if (!host.__MOTION_TELEMETRY__) host.__MOTION_TELEMETRY__ = host.__STAGE_TELEMETRY__;
     return host.__STAGE_TELEMETRY__;
   }
 
@@ -1690,7 +1738,16 @@
       worldProps: {},
       physics: {},
       craft: { cadence: null, boil: null, expressions: {}, overshoots: [], hitStops: [], shots: [] },
+      celActors: {},
       depthPlanes: [],
+    };
+    host.__MOTION_TELEMETRY__ = host.__STAGE_TELEMETRY__;
+    host.__STAGE_INSPECTOR__ = {
+      actors: {},
+      cadence: null,
+      camera: { shots: [], activeShotId: null, activeScale: 1, activeX: 0, activeY: 0 },
+      sceneMap: null,
+      overlay: { showBounds: false, showBones: false, showSockets: false, showFloor: false, selectedActorId: "" },
     };
     return host.__STAGE_TELEMETRY__;
   }
@@ -1704,6 +1761,543 @@
     if (!p) return;
     const tel = ensureTelemetry();
     if (!tel.depthPlanes.includes(p)) tel.depthPlanes.push(p);
+  }
+
+  // --- Non-Destructive Animation Override Layer & Live Stage Inspector ---
+
+  function _getStageHost() {
+    return typeof window !== "undefined" ? window : globalThis;
+  }
+
+  function getAnimationOverrides() {
+    const host = _getStageHost();
+    return host.__ANIMATION_OVERRIDES || host.__ANIMATION_OVERRIDES__ || null;
+  }
+
+  function setAnimationOverrides(overrides) {
+    const host = _getStageHost();
+    const val = overrides && typeof overrides === "object" ? overrides : null;
+    host.__ANIMATION_OVERRIDES = val;
+    host.__ANIMATION_OVERRIDES__ = val;
+    return val;
+  }
+
+  function _getActorOverride(actorId) {
+    const ov = getAnimationOverrides();
+    if (!ov || !ov.actors || !actorId) return null;
+    return ov.actors[actorId] || null;
+  }
+
+  function ensureInspector() {
+    const host = _getStageHost();
+    if (!host.__STAGE_INSPECTOR__ || typeof host.__STAGE_INSPECTOR__ !== "object") {
+      host.__STAGE_INSPECTOR__ = {
+        actors: {},
+        cadence: null,
+        camera: { shots: [], activeShotId: null, activeScale: 1, activeX: 0, activeY: 0 },
+        sceneMap: null,
+        overlay: { showBounds: false, showBones: false, showSockets: false, showFloor: false, showSafeZones: false, selectedActorId: "" },
+      };
+    }
+    return host.__STAGE_INSPECTOR__;
+  }
+
+  function registerSpriteActorForInspector(actorId, meta) {
+    const rec = _ensureInspectorActor(actorId);
+    if (!rec) return null;
+    const m = meta && typeof meta === "object" ? meta : {};
+    if (m.family) rec.family = String(m.family);
+    if (Number.isFinite(Number(m.width))) rec.width = Number(m.width);
+    if (Number.isFinite(Number(m.height))) rec.height = Number(m.height);
+    return rec;
+  }
+
+  function _ensureInspectorActor(actorId) {
+    const ins = ensureInspector();
+    const aid = String(actorId || "").trim();
+    if (!aid) return null;
+    if (!ins.actors[aid]) {
+      ins.actors[aid] = {
+        actorId: aid,
+        family: "",
+        width: 0,
+        height: 0,
+        torsoBones: [],
+        layers: [],
+        sockets: {},
+        lastPlacement: null,
+        lastGait: null,
+        lastCraft: null,
+        lastBlending: null,
+        lastTorsoAngles: {},
+        lastExpression: null,
+        lastCreatureRef: null,
+      };
+    }
+    return ins.actors[aid];
+  }
+
+  function evalOverrideKeyframes(keyframes, sec) {
+    if (!Array.isArray(keyframes) || !keyframes.length) return null;
+    const t = Math.max(0, Number(sec) || 0);
+    const sorted = keyframes
+      .filter((k) => k && Number.isFinite(Number(k.atSec)))
+      .slice()
+      .sort((a, b) => Number(a.atSec) - Number(b.atSec));
+    if (!sorted.length) return null;
+
+    const copyBones = (b) => {
+      if (!b || typeof b !== "object") return undefined;
+      const out = {};
+      for (const [k, v] of Object.entries(b)) {
+        if (Number.isFinite(Number(v))) out[k] = Number(v);
+      }
+      return Object.keys(out).length ? out : undefined;
+    };
+
+    const pickKf = (k) => {
+      const out = {};
+      for (const prop of ["x", "z", "hop", "crouch01", "flipX", "scaleMult", "rotDeg"]) {
+        if (k[prop] !== undefined && Number.isFinite(Number(k[prop]))) out[prop] = Number(k[prop]);
+      }
+      const bo = copyBones(k.boneOffsetsDeg);
+      if (bo) out.boneOffsetsDeg = bo;
+      return out;
+    };
+
+    if (t <= Number(sorted[0].atSec)) return pickKf(sorted[0]);
+    if (t >= Number(sorted[sorted.length - 1].atSec)) return pickKf(sorted[sorted.length - 1]);
+
+    let a = sorted[0];
+    let b = sorted[1];
+    for (let i = 0; i < sorted.length - 1; i++) {
+      if (t >= Number(sorted[i].atSec) && t <= Number(sorted[i + 1].atSec)) {
+        a = sorted[i];
+        b = sorted[i + 1];
+        break;
+      }
+    }
+    const span = Math.max(1e-4, Number(b.atSec) - Number(a.atSec));
+    const uRaw = clamp((t - Number(a.atSec)) / span, 0, 1);
+    const easeName = String(b.ease || a.ease || "easeInOut");
+    let u = uRaw;
+    if (easeName === "step") u = uRaw >= 1 ? 1 : 0;
+    else if (easeName === "easeInOut") u = easeInOut(uRaw);
+    else if (easeName === "easeOutCubic") u = easeOutCubic(uRaw);
+    else if (easeName === "overshoot") u = stepOvershootSpring(uRaw, { recordTelemetry: false, overshoot: 0.16, cycles: 1.25 });
+
+    const out = {};
+    for (const prop of ["x", "z", "hop", "crouch01", "scaleMult", "rotDeg"]) {
+      const hasA = a[prop] !== undefined && Number.isFinite(Number(a[prop]));
+      const hasB = b[prop] !== undefined && Number.isFinite(Number(b[prop]));
+      if (hasA && hasB) out[prop] = lerp(Number(a[prop]), Number(b[prop]), u);
+      else if (hasA) out[prop] = Number(a[prop]);
+      else if (hasB) out[prop] = Number(b[prop]);
+    }
+    if (a.flipX !== undefined || b.flipX !== undefined) {
+      out.flipX = u >= 0.5 && b.flipX !== undefined ? (Number(b.flipX) < 0 ? -1 : 1) : (Number(a.flipX !== undefined ? a.flipX : b.flipX) < 0 ? -1 : 1);
+    }
+    const ba = a.boneOffsetsDeg && typeof a.boneOffsetsDeg === "object" ? a.boneOffsetsDeg : null;
+    const bb = b.boneOffsetsDeg && typeof b.boneOffsetsDeg === "object" ? b.boneOffsetsDeg : null;
+    if (ba || bb) {
+      const mergedBones = {};
+      const keys = new Set([...(ba ? Object.keys(ba) : []), ...(bb ? Object.keys(bb) : [])]);
+      keys.forEach((bk) => {
+        const va = ba && Number.isFinite(Number(ba[bk])) ? Number(ba[bk]) : 0;
+        const vb = bb && Number.isFinite(Number(bb[bk])) ? Number(bb[bk]) : va;
+        mergedBones[bk] = Number(lerp(va, vb, u).toFixed(2));
+      });
+      if (Object.keys(mergedBones).length) out.boneOffsetsDeg = mergedBones;
+    }
+    return out;
+  }
+
+  function getStageInspectorState() {
+    const ins = ensureInspector();
+    const actors = {};
+    for (const [aid, rec] of Object.entries(ins.actors || {})) {
+      if (!rec) continue;
+      actors[aid] = {
+        actorId: rec.actorId,
+        family: rec.family || "",
+        width: rec.width || 0,
+        height: rec.height || 0,
+        torsoBones: Array.isArray(rec.torsoBones) ? rec.torsoBones.slice() : [],
+        layers: Array.isArray(rec.layers) ? rec.layers.slice() : [],
+        sockets: rec.sockets ? Object.assign({}, rec.sockets) : {},
+        lastPlacement: rec.lastPlacement ? Object.assign({}, rec.lastPlacement) : null,
+        lastGait: rec.lastGait ? Object.assign({}, rec.lastGait) : null,
+        lastCraft: rec.lastCraft ? Object.assign({}, rec.lastCraft) : null,
+        lastBlending: rec.lastBlending ? Object.assign({}, rec.lastBlending) : null,
+        lastTorsoAngles: rec.lastTorsoAngles ? Object.assign({}, rec.lastTorsoAngles) : {},
+        lastExpression: rec.lastExpression ? Object.assign({}, rec.lastExpression) : null,
+      };
+    }
+    return {
+      actors,
+      cadence: ins.cadence ? Object.assign({}, ins.cadence) : null,
+      camera: {
+        shots: Array.isArray(ins.camera && ins.camera.shots) ? ins.camera.shots.slice() : [],
+        activeShotId: (ins.camera && ins.camera.activeShotId) || null,
+        activeScale: (ins.camera && ins.camera.activeScale) || 1,
+        activeX: (ins.camera && ins.camera.activeX) || 0,
+        activeY: (ins.camera && ins.camera.activeY) || 0,
+      },
+      hasSceneMap: Boolean(ins.sceneMap),
+      sceneMap: ins.sceneMap || null,
+      overlay: Object.assign({}, ins.overlay),
+      activeOverrides: getAnimationOverrides(),
+      telemetry: getStageTelemetry(),
+    };
+  }
+
+  function getActorMotionSample(actorId) {
+    const aid = String(actorId || "").trim();
+    if (!aid) return null;
+    const ins = ensureInspector();
+    const rec = ins.actors && ins.actors[aid] ? ins.actors[aid] : null;
+    const tel = ensureTelemetry();
+    const pRec = tel.physics && tel.physics[aid] && Array.isArray(tel.physics[aid].samples) ? tel.physics[aid].samples : [];
+    const lastPhys = pRec.length ? pRec[pRec.length - 1] : null;
+    const pl = rec && rec.lastPlacement ? rec.lastPlacement : null;
+    const base = rec && rec.lastMotionSample ? Object.assign({}, rec.lastMotionSample) : null;
+
+    let bbox = base && base.bbox ? Object.assign({}, base.bbox) : { x: 0, y: 0, w: (rec && rec.width) || 200, h: (rec && rec.height) || 200 };
+    if (pl) {
+      bbox = {
+        x: Number(pl.leftPx) || bbox.x,
+        y: Number(pl.topPx) || bbox.y,
+        w: Number(pl.canvasW) || bbox.w,
+        h: Number(pl.canvasH) || bbox.h,
+      };
+    }
+    if (typeof document !== "undefined" && typeof document.querySelector === "function") {
+      try {
+        const el = document.querySelector('[data-actor="' + aid.replace(/"/g, "") + '"]');
+        if (el && el.getBoundingClientRect) {
+          const r = el.getBoundingClientRect();
+          if (r && r.width > 1 && r.height > 1) {
+            bbox = {
+              x: Number(r.left.toFixed(2)),
+              y: Number(r.top.toFixed(2)),
+              w: Number(r.width.toFixed(2)),
+              h: Number(r.height.toFixed(2)),
+            };
+          }
+        }
+      } catch {}
+    }
+
+    const actorOv = _getActorOverride(aid);
+    const bodyScaleX = base ? base.bodyScaleX : (pl && Number.isFinite(Number(pl.squashX)) ? Number(pl.squashX) : (actorOv && actorOv.physics && Number(actorOv.physics.bodyScaleX) ? Number(actorOv.physics.bodyScaleX) : 1));
+    const bodyScaleY = base ? base.bodyScaleY : (pl && Number.isFinite(Number(pl.squashY)) ? Number(pl.squashY) : (actorOv && actorOv.physics && Number(actorOv.physics.bodyScaleY) ? Number(actorOv.physics.bodyScaleY) : 1));
+    const aspectRatio = base && Number.isFinite(base.aspectRatio)
+      ? base.aspectRatio
+      : Number((bbox.w / Math.max(1, bbox.h)).toFixed(4));
+    const worldX = pl && Number.isFinite(Number(pl.worldX)) ? Number(pl.worldX) : (base ? base.worldX : (lastPhys ? Number(lastPhys.worldX) || 0 : bbox.x + bbox.w * 0.5));
+    const worldY = pl && Number.isFinite(Number(pl.footY)) ? Number(pl.footY) : (base ? base.worldY : (lastPhys ? Number(lastPhys.worldY) || 0 : bbox.y + bbox.h));
+    const hopPx = pl && Number.isFinite(Number(pl.hopPx)) ? Number(pl.hopPx) : 0;
+    const tVal = base ? base.t : (lastPhys ? Number(lastPhys.t) || 0 : (Number(ins.lastSeekSec) || 0));
+    const torsoBobPx = base ? base.torsoBobPx : -hopPx;
+    const torsoPitchDeg = base ? base.torsoPitchDeg : (lastPhys ? Number(lastPhys.torsoPitchDeg) || 0 : (pl ? Number(pl.rotDeg) || 0 : 0));
+
+    return {
+      actorId: aid,
+      t: Number(Number(tVal).toFixed(4)),
+      worldX: Number(Number(worldX).toFixed(2)),
+      worldY: Number(Number(worldY).toFixed(2)),
+      bbox,
+      aspectRatio: Number(aspectRatio),
+      torsoPitchDeg: Number(Number(torsoPitchDeg).toFixed(2)),
+      torsoBobPx: Number(Number(torsoBobPx).toFixed(2)),
+      spineArchDeg: base ? base.spineArchDeg : (lastPhys ? Number(lastPhys.spineArchDeg) || 0 : torsoPitchDeg),
+      bodyScaleX: Number(Number(bodyScaleX).toFixed(4)),
+      bodyScaleY: Number(Number(bodyScaleY).toFixed(4)),
+      vx: base ? base.vx : (lastPhys ? Number(lastPhys.vx) || 0 : 0),
+      vy: base ? base.vy : (lastPhys ? Number(lastPhys.vy) || 0 : 0),
+      footLiftPx: base ? Math.max(base.footLiftPx, hopPx) : hopPx,
+      upperSwingPx: base ? base.upperSwingPx : (lastPhys ? Number(lastPhys.tipLagDeg) || 0 : 0),
+      lowerSwingPx: base ? base.lowerSwingPx : (lastPhys ? Number(lastPhys.limbDispPx) || 0 : 0),
+      plantedSlipPx: base ? base.plantedSlipPx : (lastPhys ? Number(lastPhys.plantedSlipPx) || 0 : 0),
+      landingPulse01: base ? base.landingPulse01 : (lastPhys ? Number(lastPhys.landingPulse01) || 0 : 0),
+      ikLegs: base ? base.ikLegs : (lastPhys && lastPhys.ikLegs ? lastPhys.ikLegs : null),
+      minFootGapPx: base && Number.isFinite(base.minFootGapPx) ? base.minFootGapPx : (lastPhys && Number.isFinite(Number(lastPhys.minFootGapPx)) ? Number(lastPhys.minFootGapPx) : null),
+      skeleton: (rec && rec.lastCreatureRef && rec.lastCreatureRef.lastSkeleton) || (base && base.skeleton) || null,
+    };
+  }
+
+  function renderInspectorOverlay() {
+    if (typeof document === "undefined" || typeof window === "undefined") return;
+    if (window.__STAGE_PREVIEW_MODE__ !== true) return;
+    const ins = ensureInspector();
+    const ov = ins.overlay || {};
+    const stageRoot = document.getElementById("shotCamera") || document.getElementById("stage") || document.body;
+    if (!stageRoot) return;
+
+    const sm = ins.sceneMap && typeof ins.sceneMap === "object" ? ins.sceneMap : null;
+    const stageSize = sm && Array.isArray(sm.logicalSize) ? sm.logicalSize : [stageRoot.clientWidth || 720, stageRoot.clientHeight || 1280];
+    const sw = Number(stageSize[0]) || 720;
+    const sh = Number(stageSize[1]) || 1280;
+
+    let svg = document.getElementById("__stageInspectorOverlay");
+    if (!svg) {
+      svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("id", "__stageInspectorOverlay");
+      svg.setAttribute("viewBox", "0 0 " + sw + " " + sh);
+      svg.setAttribute("preserveAspectRatio", "none");
+      svg.style.position = "absolute";
+      svg.style.inset = "0";
+      svg.style.width = "100%";
+      svg.style.height = "100%";
+      svg.style.zIndex = "9999";
+      svg.style.pointerEvents = "none";
+      stageRoot.appendChild(svg);
+      let dragState = null;
+      const clientToStage = (clientX, clientY) => {
+        const rect = svg.getBoundingClientRect();
+        const vb = (svg.getAttribute("viewBox") || "0 0 720 1280").split(/\s+/).map(Number);
+        const vw = vb[2] || 720;
+        const vh = vb[3] || 1280;
+        const sx = rect.width > 0 ? vw / rect.width : 1;
+        const sy = rect.height > 0 ? vh / rect.height : 1;
+        return {
+          x: (clientX - rect.left) * sx,
+          y: (clientY - rect.top) * sy,
+          w: vw,
+          h: vh,
+        };
+      };
+      svg.addEventListener("pointerdown", function (ev) {
+        const boneHit = ev.target && ev.target.closest ? ev.target.closest("[data-drag-bone]") : null;
+        if (boneHit) {
+          const raw = boneHit.getAttribute("data-drag-bone") || "";
+          const sep = raw.indexOf(":");
+          if (sep > 0) {
+            const aid = raw.slice(0, sep);
+            const bid = raw.slice(sep + 1);
+            const hx = Number(boneHit.getAttribute("data-head-x")) || 0;
+            const hy = Number(boneHit.getAttribute("data-head-y")) || 0;
+            const restDeg = Number(boneHit.getAttribute("data-rest-deg")) || 0;
+            ins.overlay.selectedActorId = aid;
+            dragState = { mode: "bone", actorId: aid, boneId: bid, hx, hy, restDeg, pointerId: ev.pointerId };
+            try { if (svg.setPointerCapture) svg.setPointerCapture(ev.pointerId); } catch {}
+            ev.preventDefault();
+            return;
+          }
+        }
+        const hit = ev.target && ev.target.closest ? ev.target.closest("[data-inspect-actor]") : null;
+        if (!hit) return;
+        const pickedId = hit.getAttribute("data-inspect-actor");
+        if (!pickedId) return;
+        ins.overlay.selectedActorId = pickedId;
+        renderInspectorOverlay();
+        try {
+          if (window.parent && window.parent !== window) {
+            window.parent.postMessage({ type: "video-studio:actor-picked", actorId: pickedId }, window.location.origin);
+          }
+        } catch {}
+        const rec = ins.actors && ins.actors[pickedId];
+        if (rec && rec.lastPlacement) {
+          const pt = clientToStage(ev.clientX, ev.clientY);
+          dragState = {
+            mode: "actor",
+            actorId: pickedId,
+            startX: pt.x,
+            startY: pt.y,
+            moved: false,
+            origLeft: Number(rec.lastPlacement.leftPx) || 0,
+            origTop: Number(rec.lastPlacement.topPx) || 0,
+            cw: Number(rec.lastPlacement.canvasW) || 120,
+            ch: Number(rec.lastPlacement.canvasH) || 120,
+            pointerId: ev.pointerId,
+          };
+          try { if (svg.setPointerCapture) svg.setPointerCapture(ev.pointerId); } catch {}
+        }
+      });
+      svg.addEventListener("pointermove", function (ev) {
+        if (!dragState) return;
+        const pt = clientToStage(ev.clientX, ev.clientY);
+        if (dragState.mode === "bone") {
+          const ang = (Math.atan2(pt.y - dragState.hy, pt.x - dragState.hx) * 180) / Math.PI;
+          let delta = ang - dragState.restDeg;
+          while (delta > 180) delta -= 360;
+          while (delta < -180) delta += 360;
+          const clamped = Math.max(-120, Math.min(120, Number(delta.toFixed(1))));
+          try {
+            if (window.parent && window.parent !== window) {
+              window.parent.postMessage(
+                { type: "video-studio:bone-dragged", actorId: dragState.actorId, boneId: dragState.boneId, angleDeg: clamped, commit: false },
+                window.location.origin
+              );
+            }
+          } catch {}
+        } else if (dragState.mode === "actor") {
+          const dx = pt.x - dragState.startX;
+          const dy = pt.y - dragState.startY;
+          if (!dragState.moved && Math.hypot(dx, dy) < 4) return;
+          dragState.moved = true;
+          const cx = dragState.origLeft + dx + dragState.cw * 0.5;
+          const footY = dragState.origTop + dy + dragState.ch * 0.88;
+          const curSm = ins.sceneMap && ins.sceneMap.walkableFloor ? ins.sceneMap.walkableFloor : null;
+          const xNorm = clamp(cx / Math.max(1, pt.w), 0.02, 0.98);
+          const yNorm = footY / Math.max(1, pt.h);
+          const zNorm = curSm && curSm.yMaxNorm > curSm.yMinNorm
+            ? clamp((yNorm - curSm.yMinNorm) / (curSm.yMaxNorm - curSm.yMinNorm), 0, 1)
+            : clamp(yNorm, 0.05, 0.98);
+          try {
+            if (window.parent && window.parent !== window) {
+              window.parent.postMessage(
+                { type: "video-studio:actor-dragged", actorId: dragState.actorId, xNorm: Number(xNorm.toFixed(3)), zNorm: Number(zNorm.toFixed(3)), commit: false },
+                window.location.origin
+              );
+            }
+          } catch {}
+        }
+      });
+      const finishDrag = function (ev) {
+        if (!dragState) return;
+        const pt = clientToStage(ev.clientX, ev.clientY);
+        if (dragState.mode === "bone") {
+          const ang = (Math.atan2(pt.y - dragState.hy, pt.x - dragState.hx) * 180) / Math.PI;
+          let delta = ang - dragState.restDeg;
+          while (delta > 180) delta -= 360;
+          while (delta < -180) delta += 360;
+          const clamped = Math.max(-120, Math.min(120, Number(delta.toFixed(1))));
+          try {
+            if (window.parent && window.parent !== window) {
+              window.parent.postMessage(
+                { type: "video-studio:bone-dragged", actorId: dragState.actorId, boneId: dragState.boneId, angleDeg: clamped, commit: true },
+                window.location.origin
+              );
+            }
+          } catch {}
+        } else if (dragState.mode === "actor" && dragState.moved) {
+          const dx = pt.x - dragState.startX;
+          const dy = pt.y - dragState.startY;
+          const cx = dragState.origLeft + dx + dragState.cw * 0.5;
+          const footY = dragState.origTop + dy + dragState.ch * 0.88;
+          const curSm = ins.sceneMap && ins.sceneMap.walkableFloor ? ins.sceneMap.walkableFloor : null;
+          const xNorm = clamp(cx / Math.max(1, pt.w), 0.02, 0.98);
+          const yNorm = footY / Math.max(1, pt.h);
+          const zNorm = curSm && curSm.yMaxNorm > curSm.yMinNorm
+            ? clamp((yNorm - curSm.yMinNorm) / (curSm.yMaxNorm - curSm.yMinNorm), 0, 1)
+            : clamp(yNorm, 0.05, 0.98);
+          try {
+            if (window.parent && window.parent !== window) {
+              window.parent.postMessage(
+                { type: "video-studio:actor-dragged", actorId: dragState.actorId, xNorm: Number(xNorm.toFixed(3)), zNorm: Number(zNorm.toFixed(3)), commit: true },
+                window.location.origin
+              );
+            }
+          } catch {}
+        }
+        try { if (svg.releasePointerCapture) svg.releasePointerCapture(dragState.pointerId); } catch {}
+        dragState = null;
+      };
+      svg.addEventListener("pointerup", finishDrag);
+      svg.addEventListener("pointercancel", finishDrag);
+    } else {
+      svg.setAttribute("viewBox", "0 0 " + sw + " " + sh);
+    }
+
+    let markup = "";
+    if (ov.showSafeZones) {
+      const mx = Math.round(sw * 0.05);
+      const my = Math.round(sh * 0.05);
+      const cl = sm && sm.captionLane ? sm.captionLane : { yMinNorm: 0.80, yMaxNorm: 0.96 };
+      const cy = Math.round((Number(cl.yMinNorm) || 0.80) * sh);
+      const ch = Math.max(24, Math.round(((Number(cl.yMaxNorm) || 0.96) - (Number(cl.yMinNorm) || 0.80)) * sh));
+      markup += '<rect x="' + mx + '" y="' + my + '" width="' + (sw - mx * 2) + '" height="' + (sh - my * 2) + '" fill="none" stroke="rgba(251,191,36,0.55)" stroke-width="2" stroke-dasharray="10 6"/>';
+      markup += '<rect x="' + mx + '" y="' + cy + '" width="' + (sw - mx * 2) + '" height="' + ch + '" fill="rgba(245,158,11,0.12)" stroke="rgba(245,158,11,0.8)" stroke-width="2" stroke-dasharray="6 4"/>';
+      markup += '<text x="' + (mx + 10) + '" y="' + (cy + 18) + '" fill="#fde68a" font-size="13" font-weight="700" font-family="system-ui,sans-serif">Caption Safe Lane</text>';
+    }
+    if (ov.showFloor && sm) {
+      const wf = (sm.surfaces && sm.surfaces.floor) || sm.walkableFloor || null;
+      if (wf && Array.isArray(wf.floorCurve) && wf.floorCurve.length >= 2) {
+        const pts = wf.floorCurve.map(function (pt) {
+          const px = (Number(pt[0]) || 0) * sw;
+          const py = (Number(pt[1]) || 0) * sh;
+          return px.toFixed(1) + "," + py.toFixed(1);
+        }).join(" ");
+        markup += '<polyline points="' + pts + '" fill="none" stroke="#38bdf8" stroke-width="3" stroke-dasharray="10 6" opacity="0.9"/>';
+      }
+    }
+
+    for (const [aid, rec] of Object.entries(ins.actors || {})) {
+      if (!rec || !rec.lastPlacement) continue;
+      const pl = rec.lastPlacement;
+      const isSelected = ov.selectedActorId === aid;
+      const x = Number(pl.leftPx) || 0;
+      const y = Number(pl.topPx) || 0;
+      const w = Number(pl.canvasW) || 120;
+      const h = Number(pl.canvasH) || 120;
+      const stroke = isSelected ? "#f59e0b" : (ov.showBounds ? "rgba(56,189,248,0.85)" : "transparent");
+      const dash = isSelected ? "" : ' stroke-dasharray="6 4"';
+      const swPx = isSelected ? 3 : 2;
+      markup += '<rect data-inspect-actor="' + escText(aid) + '" x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + w.toFixed(1) + '" height="' + h.toFixed(1) + '" fill="rgba(0,0,0,0.001)" stroke="' + stroke + '" stroke-width="' + swPx + '"' + dash + ' style="pointer-events:auto;cursor:pointer"/>';
+      if (isSelected || ov.showBounds) {
+        const labelBg = isSelected ? "#f59e0b" : "rgba(15,23,42,0.82)";
+        const labelFg = isSelected ? "#050811" : "#e2e8f0";
+        markup += '<g style="pointer-events:none"><rect x="' + x.toFixed(1) + '" y="' + Math.max(4, y - 22).toFixed(1) + '" width="' + Math.max(58, aid.length * 8 + 16).toFixed(1) + '" height="20" rx="5" fill="' + labelBg + '"/><text x="' + (x + 8).toFixed(1) + '" y="' + Math.max(18, y - 8).toFixed(1) + '" fill="' + labelFg + '" font-size="12" font-weight="700" font-family="system-ui,sans-serif">' + escText(aid) + "</text></g>";
+      }
+
+      const showActorDetail = !ov.selectedActorId || isSelected;
+      const cr = rec.lastCreatureRef;
+      if (showActorDetail && cr && cr.torsoLayer && cr.lastTorsoMats && cr.lastTorsoOrigin) {
+        const org = cr.lastTorsoOrigin;
+        const scaleX = w / Math.max(1, cr.width || w);
+        const scaleY = h / Math.max(1, cr.height || h);
+        const flipX = Number(pl.flipX) < 0 ? -1 : 1;
+        const mapPt = (lx, ly) => {
+          const nx = flipX < 0 ? (cr.width - lx) : lx;
+          return [x + nx * scaleX, y + ly * scaleY];
+        };
+        if (ov.showBones) {
+          const bones = cr.torsoLayer.bones || [];
+          for (let bi = 0; bi < bones.length; bi++) {
+            const b = bones[bi];
+            const M = cr.lastTorsoMats[bi];
+            if (!M) continue;
+            const hx0 = org.tx0 + b.head[0] * org.tw;
+            const hy0 = org.ty0 + b.head[1] * org.th;
+            const tx0 = org.tx0 + b.tail[0] * org.tw;
+            const ty0 = org.ty0 + b.tail[1] * org.th;
+            const p1 = mapPt(M[0] * hx0 + M[1] * hy0 + M[2], M[3] * hx0 + M[4] * hy0 + M[5]);
+            const p2 = mapPt(M[0] * tx0 + M[1] * ty0 + M[2], M[3] * tx0 + M[4] * ty0 + M[5]);
+            const curAngDeg = (Math.atan2(p2[1] - p1[1], p2[0] - p1[0]) * 180) / Math.PI;
+            const curOff = rec.lastTorsoAngles && Number.isFinite(Number(rec.lastTorsoAngles[b.id])) ? Number(rec.lastTorsoAngles[b.id]) : 0;
+            const restDeg = Number((curAngDeg - curOff).toFixed(2));
+            markup += '<line x1="' + p1[0].toFixed(1) + '" y1="' + p1[1].toFixed(1) + '" x2="' + p2[0].toFixed(1) + '" y2="' + p2[1].toFixed(1) + '" stroke="#fde047" stroke-width="2.5" opacity="0.95"/>';
+            markup += '<circle cx="' + p1[0].toFixed(1) + '" cy="' + p1[1].toFixed(1) + '" r="4" fill="#ef4444" stroke="#ffffff" stroke-width="1.2"/>';
+            markup += '<circle data-drag-bone="' + escText(aid + ":" + b.id) + '" data-head-x="' + p1[0].toFixed(1) + '" data-head-y="' + p1[1].toFixed(1) + '" data-rest-deg="' + restDeg + '" cx="' + p2[0].toFixed(1) + '" cy="' + p2[1].toFixed(1) + '" r="6" fill="#fde047" stroke="#050811" stroke-width="1.5" style="pointer-events:auto;cursor:grab"><title>Drag ' + escText(b.id) + "</title></circle>";
+          }
+        }
+        if (ov.showSockets && cr.sockets) {
+          for (const [sid, sk] of Object.entries(cr.sockets)) {
+            if (!sk || !Array.isArray(sk.uv)) continue;
+            const pIdx = sk.boneId && cr.torsoLayer.boneIdxById[sk.boneId] !== undefined ? cr.torsoLayer.boneIdxById[sk.boneId] : 0;
+            const M = cr.lastTorsoMats[pIdx] || [1, 0, 0, 0, 1, 0];
+            const sx0 = org.tx0 + Number(sk.uv[0]) * org.tw;
+            const sy0 = org.ty0 + Number(sk.uv[1]) * org.th;
+            const sp = mapPt(M[0] * sx0 + M[1] * sy0 + M[2], M[3] * sx0 + M[4] * sy0 + M[5]);
+            markup += '<circle cx="' + sp[0].toFixed(1) + '" cy="' + sp[1].toFixed(1) + '" r="5" fill="#22d3ee" stroke="#050811" stroke-width="1.4"><title>' + escText(sid) + "</title></circle>";
+          }
+        }
+      }
+    }
+    svg.innerHTML = markup;
+  }
+
+  function setInspectorOverlay(opts) {
+    const ins = ensureInspector();
+    if (opts && typeof opts === "object") {
+      for (const k of ["showBounds", "showBones", "showSockets", "showFloor", "showSafeZones"]) {
+        if (opts[k] !== undefined) ins.overlay[k] = Boolean(opts[k]);
+      }
+      if (opts.selectedActorId !== undefined) ins.overlay.selectedActorId = String(opts.selectedActorId || "");
+    }
+    renderInspectorOverlay();
+    return Object.assign({}, ins.overlay);
   }
 
   function parsePivotAttr(raw, boneSpec) {
@@ -3639,8 +4233,25 @@
   }
 
   function placeOnStage(actorEl, shadowEl, state, sceneMap) {
-    const st = state && typeof state === "object" ? state : {};
+    const rawSt = state && typeof state === "object" ? state : {};
+    const aidEarly = String(rawSt.actorId || (actorEl && actorEl.getAttribute && actorEl.getAttribute("data-actor")) || "actor");
+    const actorOv = _getActorOverride(aidEarly);
+    let st = rawSt;
+    if (actorOv && Array.isArray(actorOv.keyframes) && actorOv.keyframes.length > 0) {
+      const ovSec = Number.isFinite(Number(rawSt.sec)) ? Number(rawSt.sec) : (Number(ensureInspector().lastSeekSec) || 0);
+      const kf = evalOverrideKeyframes(actorOv.keyframes, ovSec);
+      if (kf) {
+        st = Object.assign({}, rawSt);
+        if (kf.x !== undefined) st.arenaXNorm = kf.x;
+        if (kf.z !== undefined) st.arenaZNorm = kf.z;
+        if (kf.hop !== undefined) st.hopPx = Math.max(0, kf.hop);
+        if (kf.flipX !== undefined) st.flipX = kf.flipX;
+        if (kf.scaleMult !== undefined) st.scaleMult = kf.scaleMult;
+        if (kf.rotDeg !== undefined) st.rotDeg = kf.rotDeg;
+      }
+    }
     const sm = sceneMap && typeof sceneMap === "object" ? sceneMap : {};
+    if (sceneMap && typeof sceneMap === "object") ensureInspector().sceneMap = sceneMap;
     const size = Array.isArray(sm.logicalSize) ? sm.logicalSize : [720, 1280];
     const stageW = Number(size[0]) || 720;
     const stageH = Number(size[1]) || 1280;
@@ -3726,7 +4337,7 @@
       inBounds: rawX >= walls.leftXNorm - 0.02 && rawX <= walls.rightXNorm + 0.02,
       wallContact,
     };
-    return Object.assign({}, tel.spatial[aid], {
+    const resPlacement = Object.assign({}, tel.spatial[aid], {
       leftPx: Number(leftPx.toFixed(2)),
       topPx: Number(topPx.toFixed(2)),
       canvasW: Number(canvasW.toFixed(2)),
@@ -3737,6 +4348,9 @@
       squashX: sx,
       squashY: sy,
     });
+    const insActorPl = _ensureInspectorActor(aid);
+    if (insActorPl) insActorPl.lastPlacement = resPlacement;
+    return resPlacement;
   }
 
   // --- Homeostatic Uncoupled Biological Life Engine (Zero Sine-Wave Time-Lock!) ---
@@ -3796,6 +4410,15 @@
         depthIndex: Number(b.depthIndex) || 0,
       };
     });
+    const insLife = _ensureInspectorActor(actorId);
+    if (insLife && !insLife.torsoBones.length && bones.length) {
+      insLife.torsoBones = bones.map((b) => ({
+        id: b.id,
+        parentId: b.parentId || null,
+        minRotDeg: Number.isFinite(Number(b.minRotDeg)) ? Number(b.minRotDeg) : -32,
+        maxRotDeg: Number.isFinite(Number(b.maxRotDeg)) ? Number(b.maxRotDeg) : 32,
+      }));
+    }
     return {
       actorId,
       seed,
@@ -3833,7 +4456,11 @@
     const dt = 0.033;
     const o = opts || {};
     const poseAngles = o.poseAngles && typeof o.poseAngles === "object" ? o.poseAngles : {};
-    const idleWeight = Number.isFinite(Number(o.idleWeight)) ? Number(o.idleWeight) : 0.65;
+    const actorOv = _getActorOverride(ctrl.actorId);
+    const lifeOv = actorOv && actorOv.life && typeof actorOv.life === "object" ? actorOv.life : null;
+    const baseIdleWeight = Number.isFinite(Number(o.idleWeight)) ? Number(o.idleWeight) : 0.65;
+    const idleWeight = lifeOv && Number.isFinite(Number(lifeOv.ampScale)) ? baseIdleWeight * Number(lifeOv.ampScale) : baseIdleWeight;
+    const ovBoneOffsets = lifeOv && lifeOv.boneOffsetsDeg && typeof lifeOv.boneOffsetsDeg === "object" ? lifeOv.boneOffsetsDeg : null;
     const boneAngles = {};
     const boneVelocities = {};
     let sigSum = 0;
@@ -3841,9 +4468,10 @@
     for (let i = 0; i < ctrl.boneDefs.length; i++) {
       const bd = ctrl.boneDefs[i];
       const basePose = Number.isFinite(Number(poseAngles[bd.id])) ? Number(poseAngles[bd.id]) : 0;
+      const boneOff = ovBoneOffsets && Number.isFinite(Number(ovBoneOffsets[bd.id])) ? Number(ovBoneOffsets[bd.id]) : 0;
       const lifeNow = evalRawLifeBone(ctrl, bd, t);
       const lifePrev = evalRawLifeBone(ctrl, bd, Math.max(0, t - dt));
-      const val = clamp(basePose + lifeNow * idleWeight, bd.minRotDeg, bd.maxRotDeg);
+      const val = clamp(basePose + lifeNow * idleWeight + boneOff, bd.minRotDeg, bd.maxRotDeg);
       const vel = (lifeNow - lifePrev) / dt;
       boneAngles[bd.id] = Number(val.toFixed(2));
       boneVelocities[bd.id] = Number(vel.toFixed(2));
@@ -4371,6 +4999,7 @@
     const gaitType = String(o.gaitType || m.gaitType || "quadruped-bound");
     const layers = Array.isArray(m.layers) ? m.layers.filter((l) => l && l.kind === "ik-leg") : [];
     return {
+      actorId: String(o.actorId || m.creatureId || ""),
       gaitType,
       layers: layers.map((l) => {
         const pm = m.parts && m.parts[l.part] ? m.parts[l.part] : null;
@@ -4418,6 +5047,15 @@
     const t = Math.max(0, Number(sec) || 0);
     const st = motionState && typeof motionState === "object" ? motionState : {};
     const sm = sceneMap && typeof sceneMap === "object" ? sceneMap : {};
+    if (sceneMap && typeof sceneMap === "object") ensureInspector().sceneMap = sceneMap;
+    const gaitActorId = String(st.actorId || sv.actorId || "");
+    const actorOvG = _getActorOverride(gaitActorId);
+    const timingOvG = actorOvG && actorOvG.timing && typeof actorOvG.timing === "object" ? actorOvG.timing : null;
+    const physOvG = actorOvG && actorOvG.physics && typeof actorOvG.physics === "object" ? actorOvG.physics : null;
+    const gaitOv = actorOvG && actorOvG.gait && typeof actorOvG.gait === "object" ? actorOvG.gait : null;
+    const gaitTimeScale = timingOvG && Number.isFinite(Number(timingOvG.timeScale)) ? Number(timingOvG.timeScale) : 1.0;
+    const gaitPhaseOffsetSec = timingOvG && Number.isFinite(Number(timingOvG.phaseOffsetSec)) ? Number(timingOvG.phaseOffsetSec) : 0;
+    const tEff = Math.max(0, t * gaitTimeScale + gaitPhaseOffsetSec);
     const size = Array.isArray(sm.logicalSize) ? sm.logicalSize : [720, 1280];
     const stageW = Number(size[0]) || 720;
     const surfName = String(st.surface || "floor");
@@ -4431,23 +5069,30 @@
     const moving = speedPx > 6 && !st.airborne;
     const airborne = Boolean(st.airborne);
     const crouch = clamp(Number(st.crouch01) || 0, 0, 1);
-    const stride = Number(sv.stridePx) || 80;
-    const lift = Number(sv.liftPx) || 20;
-    const duty = Number(sv.duty) || 0.56;
+    const stride = gaitOv && Number.isFinite(Number(gaitOv.stridePx)) ? Math.max(20, Number(gaitOv.stridePx)) : (Number(sv.stridePx) || 80);
+    const lift = gaitOv && Number.isFinite(Number(gaitOv.liftPx)) ? Math.max(2, Number(gaitOv.liftPx)) : (Number(sv.liftPx) || 20);
+    const duty = gaitOv && Number.isFinite(Number(gaitOv.duty)) ? clamp(Number(gaitOv.duty), 0.35, 0.82) : (Number(sv.duty) || 0.56);
+    const gaitSpeedMult = gaitOv && Number.isFinite(Number(gaitOv.gaitSpeedMult)) ? Math.max(0.25, Number(gaitOv.gaitSpeedMult)) : 1.0;
+    const footPlantBiasY = gaitOv && Number.isFinite(Number(gaitOv.footPlantBiasY)) ? Number(gaitOv.footPlantBiasY) : 0;
+    if (gaitActorId) {
+      const insG = _ensureInspectorActor(gaitActorId);
+      if (insG) insG.lastGait = { gaitType: sv.gaitType, stridePx: stride, liftPx: lift, duty: duty };
+    }
     const footTargets = {};
 
     // Deterministic distance coordinate for scrub-safe foot-planting
     const distPx = Number.isFinite(Number(st.distancePx))
       ? Number(st.distancePx)
-      : (moving ? t * speedPx : 0);
-    const baseCycle = distPx / Math.max(16, stride);
+      : (moving ? t * gaitTimeScale * speedPx : 0);
+    const phaseCycleShift = gaitPhaseOffsetSec * (speedPx > 6 ? speedPx / Math.max(16, stride) : 0) * gaitSpeedMult;
+    const baseCycle = (distPx / Math.max(16, stride)) * gaitSpeedMult + phaseCycleShift;
     const dir = Number.isFinite(Number(st.travelDir)) ? (Number(st.travelDir) < 0 ? -1 : 1) : flipX;
     const worldOriginX = Number.isFinite(Number(st.originWorldX)) ? Number(st.originWorldX) : (worldX - dir * distPx);
 
     if (sv.gaitType === "flier-glider") {
-      const flapHz = Number(st.flapHz) || 11.5;
-      const wIn = Math.sin(t * flapHz);
-      const wTip = Math.sin(t * flapHz - 0.85);
+      const flapHz = (physOvG && Number.isFinite(Number(physOvG.flapHz)) ? Number(physOvG.flapHz) : null) || Number(st.flapHz) || 11.5;
+      const wIn = Math.sin(tEff * flapHz);
+      const wTip = Math.sin(tEff * flapHz - 0.85);
       for (const l of sv.layers || []) {
         const offX = ((sv.sockets[l.socket] ? sv.sockets[l.socket].uv[0] : 0.5) - 0.5) * bodyW * sv.torsoWidthNorm * flipX;
         const wx = worldX + offX;
@@ -4460,25 +5105,29 @@
           ikWeight: airborne ? 0.0 : 1.0,
         };
       }
+      if (gaitActorId) {
+        const insGF = _ensureInspectorActor(gaitActorId);
+        if (insGF) insGF.lastGaitFootTargets = footTargets;
+      }
       return {
         footTargets,
-        torsoBobPx: airborne ? Math.sin(t * flapHz) * 5.0 : 0,
-        torsoPitchDeg: airborne ? Math.sin(t * 3.8) * 6.0 : 0,
+        torsoBobPx: airborne ? Math.sin(tEff * flapHz) * 5.0 : 0,
+        torsoPitchDeg: airborne ? Math.sin(tEff * 3.8) * 6.0 : 0,
         spineFlexDeg: 0,
         wingFlap: { innerDeg: wIn * (airborne ? 46 : 8), tipDeg: wTip * (airborne ? 38 : 6), scaleY: airborne ? 0.58 + 0.42 * (0.5 + 0.5 * wIn) : 1.0 },
-        tailDrive: Math.sin(t * 3.1) * (airborne ? 14 : 6),
+        tailDrive: Math.sin(tEff * 3.1) * (airborne ? 14 : 6),
       };
     }
 
     if (sv.gaitType === "flutter-wing") {
-      const flapHz = Number(st.flapHz) || 15.5;
-      const beatEnv = 0.38 + 0.62 * clamp(0.65 + 0.55 * Math.sin(t * 1.9), 0, 1);
-      const wf = Math.sin(t * flapHz);
-      const wh = Math.sin(t * flapHz - 0.6);
+      const flapHz = (physOvG && Number.isFinite(Number(physOvG.flapHz)) ? Number(physOvG.flapHz) : null) || Number(st.flapHz) || 15.5;
+      const beatEnv = 0.38 + 0.62 * clamp(0.65 + 0.55 * Math.sin(tEff * 1.9), 0, 1);
+      const wf = Math.sin(tEff * flapHz);
+      const wh = Math.sin(tEff * flapHz - 0.6);
       return {
         footTargets,
-        torsoBobPx: Math.sin(t * flapHz) * 3.5 * beatEnv,
-        torsoPitchDeg: Math.sin(t * 3.2) * 8.0,
+        torsoBobPx: Math.sin(tEff * flapHz) * 3.5 * beatEnv,
+        torsoPitchDeg: Math.sin(tEff * 3.2) * 8.0,
         spineFlexDeg: 0,
         wingFlap: { foreDeg: wf * 38 * beatEnv, hindDeg: wh * 30 * beatEnv, scaleX: lerp(1.0, 0.28 + 0.72 * (0.5 + 0.5 * wf), beatEnv) },
         tailDrive: 0,
@@ -4487,7 +5136,7 @@
 
     if (sv.gaitType === "hopper-spring") {
       const air = airborne || (Number(st.hopPx) || 0) > 6;
-      const gulp = 0.5 + 0.5 * Math.sin(t * 3.4);
+      const gulp = 0.5 + 0.5 * Math.sin(tEff * 3.4);
       const landFlex = Math.max(0, Number(st.landingPulse01) || 0);
       for (const l of sv.layers || []) {
         const sockUV = sv.sockets[l.socket] ? sv.sockets[l.socket].uv : [0.5, 0.7];
@@ -4518,19 +5167,39 @@
       };
     }
 
-    // Ground-planted multi-foot IK gait (quadruped-bound, quadruped-trot, hexapod-tripod, biped-walk)
+    // Ground-planted multi-foot IK gait (quadruped-bound, quadruped-trot, hexapod-tripod, biped-walk, biped-run, mech-heavy)
     // 4-phase stride: Contact -> Down (weight compression) -> Passing (high knee/elbow tuck) -> Reach
     const isBound = sv.gaitType === "quadruped-bound";
     const isHex = sv.gaitType === "hexapod-tripod";
+    const isBipedRun = sv.gaitType === "biped-run";
+    const isBipedWalk = sv.gaitType === "biped-walk";
+    const isMech = sv.gaitType === "mech-heavy";
+    const effDuty = isBipedRun
+      ? (gaitOv && Number.isFinite(Number(gaitOv.duty)) ? clamp(Number(gaitOv.duty), 0.32, 0.56) : 0.42)
+      : isMech
+        ? (gaitOv && Number.isFinite(Number(gaitOv.duty)) ? clamp(Number(gaitOv.duty), 0.56, 0.80) : 0.68)
+        : isBipedWalk
+          ? (gaitOv && Number.isFinite(Number(gaitOv.duty)) ? clamp(Number(gaitOv.duty), 0.54, 0.72) : 0.62)
+          : duty;
+    const effStride = isBipedRun && !(gaitOv && Number.isFinite(Number(gaitOv.stridePx)))
+      ? Math.max(58, Math.min(82, bodyW * 0.28))
+      : isBipedWalk && !(gaitOv && Number.isFinite(Number(gaitOv.stridePx)))
+        ? Math.max(48, Math.min(68, bodyW * 0.23))
+        : isMech && !(gaitOv && Number.isFinite(Number(gaitOv.stridePx)))
+          ? Math.max(54, Math.min(72, bodyW * 0.25))
+          : stride;
+    const bioCycle = (distPx / Math.max(16, effStride)) * gaitSpeedMult + phaseCycleShift;
     let plantedCount = 0;
     let downDropPx = 0;
+    let impactRecoilPx = 0;
     const totalFeet = (sv.layers || []).length;
     for (const l of sv.layers || []) {
       const sockUV = sv.sockets[l.socket] ? sv.sockets[l.socket].uv : [0.5, 0.68];
       const sockOff = Array.isArray(l.socketOffset) ? l.socketOffset : [0, 0];
       const neutralOffX = ((sockUV[0] + sockOff[0]) - 0.5) * bodyW * sv.torsoWidthNorm * 1.12 * flipX;
       const sumLWorld = (Number(l.totalLenNorm) || 0.85) * (Number(l.partScaleMult) || 0.42) * bodyW * sv.torsoWidthNorm;
-      const effLift = Math.max(lift, sumLWorld * (isHex ? 0.28 : 0.36));
+      const liftRatio = isHex ? 0.22 : isBipedWalk ? 0.10 : isMech ? 0.13 : isBipedRun ? 0.22 : 0.34;
+      const effLift = Math.max(isBipedWalk ? 10 : isMech ? 12 : isHex ? 12 : isBipedRun ? 18 : lift, sumLWorld * liftRatio);
 
       if (!moving || airborne) {
         const wx = worldX + neutralOffX;
@@ -4547,18 +5216,23 @@
         continue;
       }
 
-      const rawPhase = baseCycle + (Number(l.phaseOffset) || 0);
+      const rawPhase = bioCycle + (Number(l.phaseOffset) || 0);
       const cycleIdx = Math.floor(rawPhase);
       const u = rawPhase - cycleIdx;
 
-      const plantBodyX = worldOriginX + dir * (cycleIdx + duty * 0.5 - (Number(l.phaseOffset) || 0)) * stride;
+      const plantBodyX = worldOriginX + dir * (cycleIdx + effDuty * 0.5 - (Number(l.phaseOffset) || 0)) * effStride;
       const plantFootX = plantBodyX + neutralOffX;
 
-      if (u < duty) {
-        if (u < duty * 0.45) {
-          downDropPx = Math.max(downDropPx, Math.sin((u / Math.max(1e-4, duty * 0.45)) * Math.PI) * (isHex ? 2.5 : 5.5));
+      if (u < effDuty) {
+        if (isMech && u < 0.18) {
+          const mk = u / 0.18;
+          impactRecoilPx = Math.max(impactRecoilPx, Math.sin(mk * Math.PI) * Math.exp(-mk * 1.6) * 3.5);
+        } else if (isBipedRun && u < effDuty * 0.45) {
+          downDropPx = Math.max(downDropPx, Math.sin((u / Math.max(1e-4, effDuty * 0.45)) * Math.PI) * 2.5);
+        } else if (u < effDuty * 0.45) {
+          downDropPx = Math.max(downDropPx, Math.sin((u / Math.max(1e-4, effDuty * 0.45)) * Math.PI) * (isHex ? 1.8 : isBipedWalk ? 1.5 : 5.5));
         }
-        const fy = _evalSurfaceFloorWorld(sm, surfName, plantFootX, zNorm);
+        const fy = _evalSurfaceFloorWorld(sm, surfName, plantFootX, zNorm) + footPlantBiasY;
         footTargets[l.id] = {
           worldX: Number(plantFootX.toFixed(2)),
           worldY: Number(fy.toFixed(2)),
@@ -4568,14 +5242,30 @@
         };
         plantedCount++;
       } else {
-        const swingU = (u - duty) / Math.max(1e-4, 1 - duty);
-        const smoothU = swingU * swingU * (3 - 2 * swingU);
-        const nextBodyX = worldOriginX + dir * (cycleIdx + 1 + duty * 0.5 - (Number(l.phaseOffset) || 0)) * stride;
+        const swingU = (u - effDuty) / Math.max(1e-4, 1 - effDuty);
+        let smoothU;
+        if (isMech) {
+          // Hydraulic trapezoidal servo swing with crisp settle
+          smoothU = swingU < 0.22
+            ? 0.14 * Math.pow(swingU / 0.22, 2)
+            : swingU < 0.78
+              ? 0.14 + ((swingU - 0.22) / 0.56) * 0.74
+              : 0.88 + (1 - Math.pow(1 - (swingU - 0.78) / 0.22, 3)) * 0.12;
+        } else if (isBipedRun) {
+          // Faster forward snap recovery for athletic sprint
+          const sp = Math.pow(swingU, 0.84);
+          smoothU = sp * sp * (3 - 2 * sp);
+        } else {
+          smoothU = swingU * swingU * (3 - 2 * swingU);
+        }
+        const nextBodyX = worldOriginX + dir * (cycleIdx + 1 + effDuty * 0.5 - (Number(l.phaseOffset) || 0)) * effStride;
         const nextFootX = nextBodyX + neutralOffX;
-        const passLag = -dir * stride * 0.14 * Math.sin(Math.PI * swingU);
+        const passBias = isBipedRun ? 0.06 : -0.06;
+        const passLag = dir * effStride * passBias * Math.sin(Math.PI * swingU);
         const fx = lerp(plantFootX, nextFootX, smoothU) + passLag;
-        const tuckArc = Math.pow(Math.max(0, Math.sin(Math.PI * swingU)), 0.85);
-        const fy = _evalSurfaceFloorWorld(sm, surfName, fx, zNorm) - effLift * tuckArc;
+        const arcExp = isBipedRun ? 0.76 : isHex ? 0.65 : isMech ? 0.90 : 0.85;
+        const tuckArc = Math.pow(Math.max(0, Math.sin(Math.PI * swingU)), arcExp);
+        const fy = _evalSurfaceFloorWorld(sm, surfName, fx, zNorm) + footPlantBiasY - effLift * tuckArc;
         footTargets[l.id] = {
           worldX: Number(fx.toFixed(2)),
           worldY: Number(fy.toFixed(2)),
@@ -4586,13 +5276,39 @@
       }
     }
 
-    const boundPhase = baseCycle * Math.PI * 2;
+    const boundPhase = bioCycle * Math.PI * 2;
+    let torsoBobPx = 0;
+    let torsoPitchDeg = 0;
+    if (moving) {
+      if (isBipedRun) {
+        // Upright athletic sprint: rises cleanly at toe-off push, mild absorption dip at contact (zero squat!)
+        torsoBobPx = -Math.abs(Math.sin(boundPhase)) * 6.0 + downDropPx * 0.6;
+        torsoPitchDeg = 4.5 + Math.cos(boundPhase * 2) * 1.4;
+      } else if (isBipedWalk) {
+        // Inverted-pendulum tall walk: lifts cleanly UP at passing mid-stance, gentle settle at contact!
+        torsoBobPx = -Math.abs(Math.sin(boundPhase)) * 5.0 + downDropPx * 0.4;
+        torsoPitchDeg = 1.6 + Math.sin(boundPhase * 2) * 0.9;
+      } else if (isMech) {
+        // Commanding upright hydraulic mech: tall level stance + crisp damped impact recoil!
+        torsoBobPx = -3.8 + impactRecoilPx;
+        torsoPitchDeg = 1.8 + impactRecoilPx * 0.4;
+      } else if (isHex) {
+        torsoBobPx = Math.abs(Math.sin(boundPhase)) * 2.1 + downDropPx * 0.3;
+        torsoPitchDeg = Math.sin(boundPhase) * 1.4;
+      } else if (isBound) {
+        torsoBobPx = Math.max(0, Math.sin(boundPhase)) * 9.5 + downDropPx;
+        torsoPitchDeg = Math.cos(boundPhase) * 7.5;
+      } else {
+        torsoBobPx = Math.abs(Math.sin(boundPhase)) * 4.5 + downDropPx;
+        torsoPitchDeg = Math.sin(boundPhase) * 3.0;
+      }
+    }
     return {
       footTargets,
       plantedRatio: totalFeet > 0 ? Number((plantedCount / totalFeet).toFixed(3)) : 1,
-      torsoBobPx: moving ? (isHex ? Math.abs(Math.sin(boundPhase)) * 3.2 : isBound ? Math.max(0, Math.sin(boundPhase)) * 9.5 : Math.abs(Math.sin(boundPhase)) * 4.5) + downDropPx : 0,
-      torsoPitchDeg: moving ? (isHex ? Math.sin(boundPhase) * 2.2 : isBound ? Math.cos(boundPhase) * 7.5 : Math.sin(boundPhase) * 3.0) : 0,
-      spineFlexDeg: moving && isBound ? Math.sin(boundPhase - 0.5) * 9.0 : 0,
+      torsoBobPx: Number(torsoBobPx.toFixed(2)),
+      torsoPitchDeg: Number(torsoPitchDeg.toFixed(2)),
+      spineFlexDeg: moving && isBound ? Math.sin(boundPhase - 0.5) * 9.0 : (moving && isHex ? Math.sin(boundPhase - 0.4) * 3.0 : 0),
       wingFlap: null,
       tailDrive: moving ? -Math.sin(boundPhase - 0.9) * (isBound ? 22 : 10) : 0,
     };
@@ -4663,6 +5379,27 @@
       }
     }
 
+    const isTwoBoneHinge = Boolean(sharpHinge && bones.length === 2 && bones[1].parentId === bones[0].id);
+    let hJointX = 0, hJointY = 0, hBisectX = 0, hBisectY = 1, hBand = 0.085;
+    if (isTwoBoneHinge) {
+      const b0 = bones[0];
+      const b1 = bones[1];
+      hJointX = b0.tail[0];
+      hJointY = b0.tail[1] * aspectScale;
+      const u0x = b0.tail[0] - b0.head[0];
+      const u0y = (b0.tail[1] - b0.head[1]) * aspectScale;
+      const l0 = Math.max(1e-5, Math.hypot(u0x, u0y));
+      const u1x = b1.tail[0] - b1.head[0];
+      const u1y = (b1.tail[1] - b1.head[1]) * aspectScale;
+      const l1 = Math.max(1e-5, Math.hypot(u1x, u1y));
+      const bx = u0x / l0 + u1x / l1;
+      const by = u0y / l0 + u1y / l1;
+      const bl = Math.max(1e-5, Math.hypot(bx, by));
+      hBisectX = bx / bl;
+      hBisectY = by / bl;
+      hBand = Math.max(0.05, Math.min(0.11, Math.min(l0, l1) * 0.14));
+    }
+
     for (let r = 0; r <= rows; r++) {
       const v = r / rows;
       for (let c = 0; c <= cols; c++) {
@@ -4672,6 +5409,27 @@
         restUV[vi * 2 + 1] = v;
         restNormXY[vi * 2] = padNormX + u * innerW;
         restNormXY[vi * 2 + 1] = padNormY + v * innerH;
+        if (isTwoBoneHinge) {
+          // Axial hinge weighting: 100% rigid upper thigh above knee band, 100% rigid shin/boot below!
+          // Eliminates rubbery LBS diagonal boot shearing ("elf-shoe ski-tip").
+          const s = (u - hJointX) * hBisectX + (v * aspectScale - hJointY) * hBisectY;
+          let wLow;
+          if (s <= -hBand) wLow = 0.0;
+          else if (s >= hBand) wLow = 1.0;
+          else {
+            const tt = (s + hBand) / (2 * hBand);
+            wLow = 0.5 - 0.5 * Math.cos(Math.PI * tt);
+          }
+          weightIdx[vi * 4 + 0] = 0;
+          weightVal[vi * 4 + 0] = 1.0 - wLow;
+          weightIdx[vi * 4 + 1] = 1;
+          weightVal[vi * 4 + 1] = wLow;
+          weightIdx[vi * 4 + 2] = 0;
+          weightVal[vi * 4 + 2] = 0;
+          weightIdx[vi * 4 + 3] = 0;
+          weightVal[vi * 4 + 3] = 0;
+          continue;
+        }
         const gx = Math.min(gN - 1, Math.max(0, Math.floor(u * gN)));
         const gy = Math.min(gN - 1, Math.max(0, Math.floor(v * gN)));
         let sumW = 0;
@@ -4908,6 +5666,7 @@
         bones,
         boneIdxById,
         sockUV,
+        tipUV,
         texSockUV,
         texLimbDir,
         texAspect,
@@ -4972,27 +5731,92 @@
       meanDisplacementPx: 0,
       articulatedLayerCount: layers.length,
     };
+    const insCr = _ensureInspectorActor(actorId);
+    if (insCr) {
+      insCr.family = String((m && m.family) || o.family || "");
+      insCr.width = width;
+      insCr.height = height;
+      insCr.torsoBones = (creature.torsoLayer && Array.isArray(creature.torsoLayer.bones) ? creature.torsoLayer.bones : []).map((b) => ({
+        id: b.id,
+        parentId: b.parentId || null,
+        head: b.head,
+        tail: b.tail,
+        restRotDeg: b.restRotDeg,
+        minRotDeg: b.minRotDeg,
+        maxRotDeg: b.maxRotDeg,
+      }));
+      insCr.layers = layers.map((l) => ({
+        id: l.id,
+        kind: l.kind,
+        part: l.part,
+        socket: l.socket || null,
+        bendDir: l.effBendDir !== undefined ? l.effBendDir : l.bendDir,
+        bones: l.bones.map((b) => ({ id: b.id, shortId: b.shortId, minRotDeg: b.minRotDeg, maxRotDeg: b.maxRotDeg })),
+      }));
+      insCr.sockets = m.sockets ? Object.assign({}, m.sockets) : {};
+      insCr.lastCreatureRef = creature;
+    }
     return creature;
   }
 
   function stepArticulatedCreature(creature, sec, state) {
     if (!creature || !Array.isArray(creature.layers)) return { maxDisplacementPx: 0, meanDisplacementPx: 0 };
     const t = Math.max(0, Number(sec) || 0);
-    const st = state && typeof state === "object" ? state : {};
+    const rawSt = state && typeof state === "object" ? state : {};
+    const sceneOv = getAnimationOverrides();
+    const actorOv = _getActorOverride(creature.actorId);
+    const physOv = actorOv && actorOv.physics && typeof actorOv.physics === "object" ? actorOv.physics : null;
+    const lifeOv = actorOv && actorOv.life && typeof actorOv.life === "object" ? actorOv.life : null;
+    const gaitOv = actorOv && actorOv.gait && typeof actorOv.gait === "object" ? actorOv.gait : null;
+    const kfAtT = actorOv && Array.isArray(actorOv.keyframes) && actorOv.keyframes.length ? evalOverrideKeyframes(actorOv.keyframes, t) : null;
+    const st = actorOv || sceneOv ? Object.assign({}, rawSt) : rawSt;
+    if (sceneOv || actorOv) {
+      if ((sceneOv && sceneOv.craft) || (actorOv && actorOv.craft)) {
+        st.craft = Object.assign({}, rawSt.craft || {}, (sceneOv && sceneOv.craft) || {}, (actorOv && actorOv.craft) || {});
+      }
+      if ((sceneOv && sceneOv.blending) || (actorOv && actorOv.blending)) {
+        st.blending = Object.assign({}, rawSt.blending || {}, (sceneOv && sceneOv.blending) || {}, (actorOv && actorOv.blending) || {});
+      }
+      if (physOv && physOv.enforcePhysicalPosture !== undefined) {
+        st.enforcePhysicalPosture = Boolean(physOv.enforcePhysicalPosture);
+      }
+      ensureInspector().lastSeekSec = t;
+    }
     const tel = ensureTelemetry();
     const cw = creature.width;
     const ch = creature.height;
     const torsoLayer = creature.torsoLayer;
-    const torsoAngles = st.torsoAngles && typeof st.torsoAngles === "object" ? st.torsoAngles : {};
+    const torsoAngles = Object.assign({}, st.torsoAngles && typeof st.torsoAngles === "object" ? st.torsoAngles : {});
+    if (lifeOv && lifeOv.boneOffsetsDeg && typeof lifeOv.boneOffsetsDeg === "object") {
+      for (const [bk, bv] of Object.entries(lifeOv.boneOffsetsDeg)) {
+        if (Number.isFinite(Number(bv))) torsoAngles[bk] = (Number(torsoAngles[bk]) || 0) + Number(bv);
+      }
+    }
+    if (kfAtT && kfAtT.boneOffsetsDeg) {
+      for (const [bk, bv] of Object.entries(kfAtT.boneOffsetsDeg)) {
+        if (Number.isFinite(Number(bv))) torsoAngles[bk] = (Number(torsoAngles[bk]) || 0) + Number(bv);
+      }
+    }
     const torsoTransforms = st.torsoTransforms && typeof st.torsoTransforms === "object" ? st.torsoTransforms : null;
-    const layerAngles = st.layerAngles && typeof st.layerAngles === "object" ? st.layerAngles : {};
+    const layerAngles = Object.assign({}, st.layerAngles && typeof st.layerAngles === "object" ? st.layerAngles : {});
+    if (lifeOv && lifeOv.layerBoneOffsetsDeg && typeof lifeOv.layerBoneOffsetsDeg === "object") {
+      for (const [lid, lMap] of Object.entries(lifeOv.layerBoneOffsetsDeg)) {
+        if (!lMap || typeof lMap !== "object") continue;
+        const mergedL = Object.assign({}, layerAngles[lid] || {});
+        for (const [bk, bv] of Object.entries(lMap)) {
+          if (Number.isFinite(Number(bv))) mergedL[bk] = (Number(mergedL[bk]) || 0) + Number(bv);
+        }
+        layerAngles[lid] = mergedL;
+      }
+    }
     const footTargets = st.footTargets && typeof st.footTargets === "object" ? st.footTargets : {};
     const hiddenLayers = st.hiddenLayers && typeof st.hiddenLayers === "object" ? st.hiddenLayers : {};
     const placement = st.placement || null;
     const lg = st.lighting && typeof st.lighting === "object" ? st.lighting : {};
     const fl = st.flash && typeof st.flash === "object" ? st.flash : null;
-    const bobPx = Number(st.torsoBobPx) || 0;
-    const rawPitchDeg = Number(st.torsoPitchDeg) || 0;
+    const alreadyApplied = Boolean(st.physics && st.physics._overridesApplied);
+    const bobPx = (Number(st.torsoBobPx) || 0) + (!alreadyApplied && physOv && Number.isFinite(Number(physOv.bobOffsetPx)) ? Number(physOv.bobOffsetPx) : 0);
+    const rawPitchDeg = (Number(st.torsoPitchDeg) || 0) + (!alreadyApplied && physOv && Number.isFinite(Number(physOv.pitchOffsetDeg)) ? Number(physOv.pitchOffsetDeg) : 0);
     let pitchDeg = rawPitchDeg;
     if (st.physics && typeof st.physics === "object" && st.enforcePhysicalPosture !== false) {
       const p = st.physics;
@@ -5020,8 +5844,8 @@
         pitchDeg = projectPitchToManifold(rawPitchDeg, eqP, 22);
       }
     }
-    const bodyScaleX = Number.isFinite(Number(st.bodyScaleX)) ? clamp(Number(st.bodyScaleX), 0.78, 1.24) : 1.0;
-    const bodyScaleY = Number.isFinite(Number(st.bodyScaleY)) ? clamp(Number(st.bodyScaleY), 0.78, 1.24) : 1.0;
+    const bodyScaleX = clamp((Number.isFinite(Number(st.bodyScaleX)) ? Number(st.bodyScaleX) : 1.0) * (!alreadyApplied && physOv && Number.isFinite(Number(physOv.bodyScaleX)) ? Number(physOv.bodyScaleX) : 1.0), 0.75, 1.3);
+    const bodyScaleY = clamp((Number.isFinite(Number(st.bodyScaleY)) ? Number(st.bodyScaleY) : 1.0) * (!alreadyApplied && physOv && Number.isFinite(Number(physOv.bodyScaleY)) ? Number(physOv.bodyScaleY) : 1.0), 0.75, 1.3);
 
     // 1. Evaluate torso hierarchy directly inside creature-canvas pixel space
     // Volume-preserving squash/stretch + aerodynamic pitch apply cleanly at root so all sockets follow!
@@ -5227,6 +6051,30 @@
     }
 
     const flipFlag = (placement && Number(placement.flipX) < 0) ? -1.0 : 1.0;
+    creature.lastLimbMats = {};
+    creature.lastLimbTips = {};
+    const skelJoints = {};
+    let lowestFootWorldY = -Infinity;
+    const pDispWBase = placement ? (Number(placement.canvasW) || cw) : cw;
+    const pDispHBase = placement ? (Number(placement.canvasH) || ch) : ch;
+    const pFootOffBase = placement && Number.isFinite(Number(placement.footOffsetInCanvas)) ? Number(placement.footOffsetInCanvas) : pDispHBase * 0.88;
+    const pFlipBase = placement && Number(placement.flipX) < 0 ? -1 : 1;
+    const pSxBase = pFlipBase * (placement && Number.isFinite(Number(placement.squashX)) ? Number(placement.squashX) : 1);
+    const pSyBase = placement && Number.isFinite(Number(placement.squashY)) ? Number(placement.squashY) : 1;
+    const pRadBase = placement ? ((Number(placement.rotDeg) || 0) * Math.PI) / 180 : 0;
+    const cosRBase = Math.cos(pRadBase);
+    const sinRBase = Math.sin(pRadBase);
+    function _localToWorldPt(lx, ly) {
+      if (!placement) return [Number(lx.toFixed(2)), Number(ly.toFixed(2))];
+      const ux = (lx / Math.max(1, cw)) * pDispWBase - pDispWBase * 0.5;
+      const uy = (ly / Math.max(1, ch)) * pDispHBase - pFootOffBase;
+      const rx = ux * pSxBase;
+      const ry = uy * pSyBase;
+      return [
+        Number(((Number(placement.leftPx) || 0) + pDispWBase * 0.5 + (rx * cosRBase - ry * sinRBase)).toFixed(2)),
+        Number(((Number(placement.topPx) || 0) + pFootOffBase + (rx * sinRBase + ry * cosRBase)).toFixed(2)),
+      ];
+    }
 
     for (const layer of creature.layers) {
       const isHidden = hiddenLayers[layer.id] !== undefined ? Boolean(hiddenLayers[layer.id]) : layer.hiddenByDefault;
@@ -5271,21 +6119,25 @@
         }
         if (Number.isFinite(targetLocalX) && Number.isFinite(targetLocalY)) {
           const wrap180 = (deg) => ((deg + 180) % 360 + 360) % 360 - 180;
-          const bDir = layer.effBendDir !== undefined ? layer.effBendDir : layer.bendDir;
+          const ovBendDir = gaitOv && gaitOv.legBendDirs && (gaitOv.legBendDirs[layer.id] === 1 || gaitOv.legBendDirs[layer.id] === -1) ? gaitOv.legBendDirs[layer.id] : null;
+          const bDir = ovBendDir !== null ? ovBendDir : (layer.effBendDir !== undefined ? layer.effBendDir : layer.bendDir);
+          const minBendDeg = gaitOv && Number.isFinite(Number(gaitOv.minBendDeg)) ? Number(gaitOv.minBendDeg) : 16;
           const rdx = targetLocalX - liveSx;
           const rdy = targetLocalY - liveSy;
           const rawD = Math.hypot(rdx, rdy);
           const sumL = layer.sumLpx || (layer.L1px + layer.L2px);
           const rawReachRatio = rawD / Math.max(1e-3, sumL);
-          // Reach-budget planted target softly inside 0.90*sumL so joints keep natural elbow/knee bend instead of peg-leg lock-out
+          // Upright humanoids allow higher leg extension (0.955*sumL) so walking/running legs extend naturally
+          const famId = String((creature.rigManifest && creature.rigManifest.family) || "").toLowerCase();
+          const reachBudget = (famId === "hero_humanoid_25d" || famId === "biped") ? 0.955 : 0.90;
           let solveX = targetLocalX;
           let solveY = targetLocalY;
-          if (ft.planted && rawD > sumL * 0.90 && rawD > 1e-3) {
-            const sc = (sumL * 0.90) / rawD;
+          if (ft.planted && rawD > sumL * reachBudget && rawD > 1e-3) {
+            const sc = (sumL * reachBudget) / rawD;
             solveX = liveSx + rdx * sc;
             solveY = liveSy + rdy * sc;
           }
-          const ik = solveIK2Bone(liveSx, liveSy, solveX, solveY, layer.L1px, layer.L2px, bDir, { minBendDeg: 16 });
+          const ik = solveIK2Bone(liveSx, liveSy, solveX, solveY, layer.L1px, layer.L2px, bDir, { minBendDeg });
           wIkResolved = clamp(Number(ft.ikWeight) || 1.0, 0, 1);
           const deltaU = wrap180(ik.upperDeg - layer.restUpperDeg);
           const deltaL = wrap180(ik.lowerRelDeg - layer.restLowerRelDeg);
@@ -5346,6 +6198,89 @@
       }
       for (let i = 0; i < lBones.length; i++) getLimbMat(i);
 
+      if (lMats.length > 0) {
+        const lastMat = lMats[lMats.length - 1];
+        creature.lastLimbMats[layer.id] = lastMat.slice();
+        const tipUv = Array.isArray(layer.tipUV) ? layer.tipUV : [0.5, 0.9];
+        const rawTx = lx0 + tipUv[0] * layer.lw;
+        const rawTy = ly0 + tipUv[1] * layer.lh;
+        const liveTx = lastMat[0] * rawTx + lastMat[1] * rawTy + lastMat[2];
+        const liveTy = lastMat[3] * rawTx + lastMat[4] * rawTy + lastMat[5];
+        const localTipAngDeg = (Math.atan2(lastMat[3], lastMat[0]) * 180) / Math.PI;
+        let worldX = liveTx;
+        let worldY = liveTy;
+        let worldAngDeg = localTipAngDeg;
+        if (placement) {
+          const pDispW = Number(placement.canvasW) || cw;
+          const pDispH = Number(placement.canvasH) || ch;
+          const pFootOff = Number.isFinite(Number(placement.footOffsetInCanvas)) ? Number(placement.footOffsetInCanvas) : pDispH * 0.88;
+          const pFlip = Number(placement.flipX) < 0 ? -1 : 1;
+          const pSx = pFlip * (Number.isFinite(Number(placement.squashX)) ? Number(placement.squashX) : 1);
+          const pSy = Number.isFinite(Number(placement.squashY)) ? Number(placement.squashY) : 1;
+          const ux = (liveTx / Math.max(1, cw)) * pDispW - pDispW * 0.5;
+          const uy = (liveTy / Math.max(1, ch)) * pDispH - pFootOff;
+          const rx = ux * pSx;
+          const ry = uy * pSy;
+          const pRad = ((Number(placement.rotDeg) || 0) * Math.PI) / 180;
+          const cosR = Math.cos(pRad);
+          const sinR = Math.sin(pRad);
+          worldX = (Number(placement.leftPx) || 0) + pDispW * 0.5 + (rx * cosR - ry * sinR);
+          worldY = (Number(placement.topPx) || 0) + pFootOff + (rx * sinR + ry * cosR);
+          worldAngDeg = localTipAngDeg + (Number(placement.rotDeg) || 0);
+        }
+        creature.lastLimbTips[layer.id] = {
+          localX: Number(liveTx.toFixed(2)),
+          localY: Number(liveTy.toFixed(2)),
+          worldX: Number(worldX.toFixed(2)),
+          worldY: Number(worldY.toFixed(2)),
+          angleDeg: Number(worldAngDeg.toFixed(2)),
+        };
+
+        // Record true joint-for-joint skeleton telemetry in clip convention (+upperDeg forward toward +X)
+        const b1 = lBones[1];
+        const b0 = lBones[0];
+        const m0 = lMats[0];
+        let hingeLocalX = liveTx;
+        let hingeLocalY = liveTy;
+        if (b1 && m0) {
+          const rHx = lx0 + b1.head[0] * layer.lw;
+          const rHy = ly0 + b1.head[1] * layer.lh;
+          hingeLocalX = m0[0] * rHx + m0[1] * rHy + m0[2];
+          hingeLocalY = m0[3] * rHx + m0[4] * rHy + m0[5];
+        } else if (b0 && m0) {
+          const rHx = lx0 + b0.tail[0] * layer.lw;
+          const rHy = ly0 + b0.tail[1] * layer.lh;
+          hingeLocalX = m0[0] * rHx + m0[1] * rHy + m0[2];
+          hingeLocalY = m0[3] * rHx + m0[4] * rHy + m0[5];
+        }
+        const rootW = _localToWorldPt(liveSx, liveSy);
+        const hingeW = _localToWorldPt(hingeLocalX, hingeLocalY);
+        const tipW = [Number(worldX.toFixed(2)), Number(worldY.toFixed(2))];
+        const fDir = pFlipBase >= 0 ? 1 : -1;
+        const uDx = (hingeW[0] - rootW[0]) * fDir;
+        const uDy = hingeW[1] - rootW[1];
+        const lDx = (tipW[0] - hingeW[0]) * fDir;
+        const lDy = tipW[1] - hingeW[1];
+        const fullUpperDeg = (Math.atan2(uDx, uDy) * 180) / Math.PI;
+        const fullLowerDeg = (Math.atan2(lDx, lDy) * 180) / Math.PI;
+        let relLowerDeg = fullLowerDeg - fullUpperDeg;
+        while (relLowerDeg > 180) relLowerDeg -= 360;
+        while (relLowerDeg < -180) relLowerDeg += 360;
+        const isLegRole = layer.kind === "ik-leg" && !/arm|wing/i.test(layer.id);
+        if (isLegRole && tipW[1] > lowestFootWorldY) lowestFootWorldY = tipW[1];
+        skelJoints[layer.id] = {
+          role: layer.kind,
+          isLeg: isLegRole,
+          upperDeg: Number(fullUpperDeg.toFixed(2)),
+          lowerDeg: Number(relLowerDeg.toFixed(2)),
+          rootWorld: rootW,
+          hingeWorld: hingeW,
+          tipWorld: tipW,
+          inContact: Boolean((st.clipContacts && st.clipContacts[layer.id]) || (ft && ft.planted)),
+          footY: tipW[1],
+        };
+      }
+
       const prevMaxDisp = globalMaxDisp;
       drawLayerMesh(layer, lMats, lx0, ly0, layer.lw, layer.lh, flipFlag * (layer.flipLocalX ? -1 : 1));
       if (globalMaxDisp > limbMaxDisp) limbMaxDisp = globalMaxDisp;
@@ -5362,11 +6297,32 @@
     rigTel.ikFootPlantRatio = ikTotal > 0 ? Number((ikPlanted / ikTotal).toFixed(3)) : null;
     tel.rigs[creature.actorId] = rigTel;
 
+    const telFloorY = (placement && Number.isFinite(Number(placement.floorY))) ? Number(placement.floorY) : (Number.isFinite(lowestFootWorldY) ? lowestFootWorldY : 0);
+    const minFootGapPx = (telFloorY > 0 && Number.isFinite(lowestFootWorldY)) ? Number((telFloorY - lowestFootWorldY).toFixed(2)) : null;
+    const torsoCenterW = _localToWorldPt(tx0 + tw * 0.5, ty0 + th * 0.5);
+    const torsoHeadW = _localToWorldPt(tx0 + tw * 0.5, ty0 + th * 0.14);
+    const torsoHipW = _localToWorldPt(tx0 + tw * 0.5, ty0 + th * 0.86);
+    creature.lastSkeleton = {
+      actorId: creature.actorId,
+      t: Number(t.toFixed(4)),
+      floorY: Number(telFloorY.toFixed(2)),
+      worldX: placement ? Number((Number(placement.worldX) || 0).toFixed(2)) : 0,
+      worldY: placement ? Number((Number(placement.footY) || 0).toFixed(2)) : 0,
+      torsoPitchDeg: Number(pitchDeg.toFixed(2)),
+      torsoBobPx: Number(bobPx.toFixed(2)),
+      torsoHeadWorld: torsoHeadW,
+      torsoHipWorld: torsoHipW,
+      torsoCenterWorld: torsoCenterW,
+      minFootGapPx,
+      joints: skelJoints,
+    };
+
     const stats = {
       maxDisplacementPx: Number(globalMaxDisp.toFixed(2)),
       meanDisplacementPx: Number((globalSumDisp / Math.max(1, globalVerts)).toFixed(2)),
       articulatedLayerCount: creature.layers.length,
       ikFootPlantRatio: rigTel.ikFootPlantRatio,
+      minFootGapPx,
     };
     // Record compact per-frame physics telemetry for Movement Fluidity Rules Engine
     if (st.recordPhysics !== false) {
@@ -5395,6 +6351,7 @@
         plantedSlipPx: Number(pSrc.plantedSlipPx) || 0,
         squashArea: Number((bodyScaleX * bodyScaleY).toFixed(4)),
         parentRotInherited: st.inheritParentRotation !== false,
+        ...(minFootGapPx !== null ? { minFootGapPx } : {}),
         ...(Object.keys(ikLegsTel).length > 0 ? { ikLegs: ikLegsTel } : {}),
       };
       if (!tel.physics) tel.physics = {};
@@ -5417,6 +6374,56 @@
       articulatedLayerCount: creature.layers.length,
       sec: Number(t.toFixed(3)),
     };
+    const insStep = _ensureInspectorActor(creature.actorId);
+    if (insStep) {
+      insStep.lastCreatureRef = creature;
+      insStep.lastTorsoAngles = Object.assign({}, torsoAngles);
+      insStep.lastGaitFootTargets = footTargets;
+      if (st.craft) insStep.lastCraft = Object.assign({}, st.craft);
+      if (st.blending) insStep.lastBlending = Object.assign({}, st.blending);
+      const pRef = st.physics && typeof st.physics === "object" ? st.physics : {};
+      let minFootLift = 0;
+      let legSwingMax = 0;
+      let ftCount = 0;
+      const ftRefFloor = (placement && Number.isFinite(Number(placement.floorY))) ? Number(placement.floorY) : 0;
+      for (const ft of Object.values(footTargets || {})) {
+        if (!ft || typeof ft !== "object") continue;
+        ftCount++;
+        if (ftRefFloor > 0 && Number.isFinite(Number(ft.worldY))) {
+          minFootLift = Math.max(minFootLift, Math.max(0, ftRefFloor - Number(ft.worldY)));
+        }
+        if (Number.isFinite(Number(ft.swing01))) legSwingMax = Math.max(legSwingMax, Number(ft.swing01));
+      }
+      const wRef = Number(creature.width || insStep.width || 200);
+      const hRef = Number(creature.height || insStep.height || 200);
+      const aspectRatio = Number(((wRef * bodyScaleX) / Math.max(1, hRef * bodyScaleY)).toFixed(4));
+      insStep.lastMotionSample = {
+        actorId: creature.actorId,
+        t: Number(t.toFixed(4)),
+        worldX: Number.isFinite(Number(pRef.worldX)) ? Number(pRef.worldX) : (placement ? Number(placement.worldX) || 0 : 0),
+        worldY: Number.isFinite(Number(pRef.worldY)) ? Number(pRef.worldY) : (placement ? Number(placement.footY) || 0 : 0),
+        bbox: placement
+          ? { x: Number(placement.leftPx) || 0, y: Number(placement.topPx) || 0, w: Number(placement.canvasW) || wRef, h: Number(placement.canvasH) || hRef }
+          : { x: 0, y: 0, w: wRef, h: hRef },
+        aspectRatio,
+        torsoPitchDeg: Number(pitchDeg.toFixed(2)),
+        torsoBobPx: Number(bobPx.toFixed(2)),
+        spineArchDeg: Number((Number.isFinite(Number(pRef.spineArchDeg)) ? Number(pRef.spineArchDeg) : pitchDeg).toFixed(2)),
+        bodyScaleX: Number(bodyScaleX.toFixed(4)),
+        bodyScaleY: Number(bodyScaleY.toFixed(4)),
+        vx: Number(pRef.vx) || 0,
+        vy: Number(pRef.vy) || 0,
+        footLiftPx: Number(minFootLift.toFixed(2)),
+        upperSwingPx: Number(((Number(pRef.tipLagDeg) || 0) * 0.65).toFixed(2)),
+        lowerSwingPx: Number((limbMaxDisp * (legSwingMax > 0.01 ? legSwingMax : 1)).toFixed(2)),
+        plantedSlipPx: Number(pRef.plantedSlipPx) || 0,
+        landingPulse01: Number(pRef.landingPulse01) || 0,
+        ikLegs: Object.keys(ikLegsTel).length ? ikLegsTel : null,
+        footTargetCount: ftCount,
+        minFootGapPx,
+        skeleton: creature.lastSkeleton,
+      };
+    }
     return stats;
   }
 
@@ -5601,18 +6608,44 @@
 
   function stepWholeBodyPhysics(posFn, sec, spec, sceneMap) {
     const s = spec && typeof spec === "object" ? spec : {};
+    if (sceneMap && typeof sceneMap === "object") ensureInspector().sceneMap = sceneMap;
+    const actorOv = _getActorOverride(s.actorId);
+    const timingOv = actorOv && actorOv.timing && typeof actorOv.timing === "object" ? actorOv.timing : null;
+    const physOv = actorOv && actorOv.physics && typeof actorOv.physics === "object" ? actorOv.physics : null;
     const family = String(s.family || "quadruped").toLowerCase();
-    const mediumId = String(s.medium || (family === "raptor" || family === "butterfly" ? "air" : (family === "serpent" || family === "swimmer" ? "water" : "ground"))).toLowerCase();
+    const defaultMed = family === "raptor" || family === "butterfly" ? "air" : (family === "serpent" || family === "swimmer" ? "water" : "ground");
+    const mediumId = String((physOv && physOv.medium) || s.medium || defaultMed).toLowerCase();
     const medium = MEDIUM_PROFILES[mediumId] || MEDIUM_PROFILES.ground;
     const dur = Math.max(0.1, Number(s.durationSec) || 6.0);
-    const t = clamp(Number(sec) || 0, 0, dur);
-    const kin = deriveKinematics(posFn, t, { durationSec: dur, sceneMap, dt: s.dt || 0.04 });
+    const rawSecIn = Number(sec) || 0;
+    const tMapped = timingOv
+      ? rawSecIn * (Number.isFinite(Number(timingOv.timeScale)) ? Number(timingOv.timeScale) : 1.0) + (Number.isFinite(Number(timingOv.phaseOffsetSec)) ? Number(timingOv.phaseOffsetSec) : 0)
+      : rawSecIn;
+    const t = clamp(tMapped, 0, dur);
+    const effPosFn = actorOv && Array.isArray(actorOv.keyframes) && actorOv.keyframes.length > 0
+      ? function (ts) {
+          const baseP = posFn(ts) || {};
+          const kf = evalOverrideKeyframes(actorOv.keyframes, ts);
+          if (!kf) return baseP;
+          const outP = Object.assign({}, baseP);
+          if (kf.x !== undefined) outP.x = kf.x;
+          if (kf.z !== undefined) outP.z = kf.z;
+          if (kf.hop !== undefined) outP.hop = kf.hop;
+          if (kf.crouch01 !== undefined) outP.crouch01 = kf.crouch01;
+          if (kf.flipX !== undefined) outP.flipX = kf.flipX;
+          return outP;
+        }
+      : posFn;
+    const kin = deriveKinematics(effPosFn, t, { durationSec: dur, sceneMap, dt: s.dt || 0.04 });
+    if (physOv && Number.isFinite(Number(physOv.landingBounceGain)) && kin.landingPulse01) {
+      kin.landingPulse01 = Number((kin.landingPulse01 * Number(physOv.landingBounceGain)).toFixed(4));
+    }
     const fSign = kin.flipX < 0 ? -1 : 1;
     const fwdSpeed = kin.vx * fSign;
     const fwdAccel = kin.ax * fSign;
     const gait = s.gait && typeof s.gait === "object" ? s.gait : {};
     const footTargets = gait.footTargets || s.footTargets || {};
-    const flapHz = Number(s.flapHz) || (family === "butterfly" ? 15.5 : 11.5);
+    const flapHz = (physOv && Number.isFinite(Number(physOv.flapHz)) ? Number(physOv.flapHz) : null) || Number(s.flapHz) || (family === "butterfly" ? 15.5 : 11.5);
     const wingPhase = t * flapHz;
 
     const torsoAngles = {};
@@ -5843,6 +6876,25 @@
       torsoPitchDeg = projectPitchToManifold(torsoPitchDeg, eqPitch, 22);
     }
 
+    if (physOv) {
+      if (Number.isFinite(Number(physOv.pitchGain))) torsoPitchDeg *= Number(physOv.pitchGain);
+      if (Number.isFinite(Number(physOv.pitchOffsetDeg))) torsoPitchDeg += Number(physOv.pitchOffsetDeg);
+      if (Number.isFinite(Number(physOv.bobGain))) torsoBobPx *= Number(physOv.bobGain);
+      if (Number.isFinite(Number(physOv.bobOffsetPx))) torsoBobPx += Number(physOv.bobOffsetPx);
+      if (Number.isFinite(Number(physOv.spineFlexGain))) {
+        const fg = Number(physOv.spineFlexGain);
+        for (const k of Object.keys(torsoAngles)) torsoAngles[k] = Number((torsoAngles[k] * fg).toFixed(2));
+        spineArchDeg *= fg;
+      }
+      if (Number.isFinite(Number(physOv.maxSquash))) {
+        const lim = clamp(Number(physOv.maxSquash), 0.02, 0.35);
+        bodyScaleX = clamp(bodyScaleX, 1 - lim, 1 + lim);
+        bodyScaleY = Number((1.0 / bodyScaleX).toFixed(4));
+      }
+      if (Number.isFinite(Number(physOv.bodyScaleX))) bodyScaleX = clamp(bodyScaleX * Number(physOv.bodyScaleX), 0.75, 1.3);
+      if (Number.isFinite(Number(physOv.bodyScaleY))) bodyScaleY = clamp(bodyScaleY * Number(physOv.bodyScaleY), 0.75, 1.3);
+    }
+
     return {
       medium: medium.id,
       family,
@@ -5860,6 +6912,7 @@
         headWorldDeg: Number(headWorldDeg.toFixed(2)), wingVelDeg, tipLagDeg: Number(tipLagDeg.toFixed(2)),
         landingPulse01: kin.landingPulse01, squashArea: Number((bodyScaleX * bodyScaleY).toFixed(4)),
         parentRotDegApplied: Number(parentRotDegApplied.toFixed(2)), parentRotInherited: true,
+        _overridesApplied: true,
       },
     };
   }
@@ -6077,9 +7130,20 @@
 
   function stepPaperCadence(sec, opts) {
     const o = opts && typeof opts === "object" ? opts : {};
-    const rawSec = Math.max(0, Number(sec) || 0);
-    const fps = clamp(Number(o.fps) || 15, 6, 30);
-    const hitStops = Array.isArray(o.hitStops) ? o.hitStops : [];
+    const sceneOv = getAnimationOverrides();
+    const cadOv = sceneOv && sceneOv.cadence && typeof sceneOv.cadence === "object" ? sceneOv.cadence : null;
+    const baseFps = clamp(Number(o.fps) || 15, 6, 30);
+    const baseHitStops = Array.isArray(o.hitStops) ? o.hitStops : [];
+    const ins = ensureInspector();
+    if (!ins.cadence || !cadOv) {
+      ins.cadence = { fps: baseFps, hitStops: baseHitStops.slice() };
+    }
+    const rawIn = Math.max(0, Number(sec) || 0);
+    const rawSec = cadOv
+      ? Math.max(0, rawIn * (Number.isFinite(Number(cadOv.timeScale)) ? Number(cadOv.timeScale) : 1.0) + (Number.isFinite(Number(cadOv.phaseOffsetSec)) ? Number(cadOv.phaseOffsetSec) : 0))
+      : rawIn;
+    const fps = cadOv && Number.isFinite(Number(cadOv.fps)) ? clamp(Number(cadOv.fps), 6, 30) : baseFps;
+    const hitStops = cadOv && Array.isArray(cadOv.hitStops) && cadOv.hitStops.length ? cadOv.hitStops : baseHitStops;
     let inHitStop = false;
     let activeHitStopAt = null;
     let tEval = rawSec;
@@ -6115,8 +7179,11 @@
 
   function stepOvershootSpring(u, opts) {
     const o = opts && typeof opts === "object" ? opts : {};
+    const actorOv = _getActorOverride(o.actorId);
+    const timingOv = actorOv && actorOv.timing && typeof actorOv.timing === "object" ? actorOv.timing : null;
     const x = Number(u) || 0;
-    const overshoot = clamp(Number.isFinite(Number(o.overshoot)) ? Number(o.overshoot) : 0.16, 0.02, 0.45);
+    const baseOvershoot = Number.isFinite(Number(o.overshoot)) ? Number(o.overshoot) : 0.16;
+    const overshoot = clamp(timingOv && Number.isFinite(Number(timingOv.overshootRatio)) ? Number(timingOv.overshootRatio) : baseOvershoot, 0.02, 0.45);
     if (o.recordTelemetry !== false) {
       const tel = ensureTelemetry();
       if (!tel.craft) tel.craft = { cadence: null, boil: null, expressions: {}, overshoots: [], hitStops: [], shots: [] };
@@ -6130,7 +7197,8 @@
     // Exact underdamped 2nd-order step response with specified peak overshoot ratio O
     const lnO = Math.log(overshoot);
     const zeta = clamp(Math.abs(lnO) / Math.sqrt(Math.PI * Math.PI + lnO * lnO), 0.25, 0.85);
-    const cycles = Number.isFinite(Number(o.cycles)) ? Number(o.cycles) : 1.3;
+    const baseCycles = Number.isFinite(Number(o.cycles)) ? Number(o.cycles) : 1.3;
+    const cycles = timingOv && Number.isFinite(Number(timingOv.overshootCycles)) ? Number(timingOv.overshootCycles) : baseCycles;
     const omegaD = Math.PI * 2 * cycles;
     const omegaN = omegaD / Math.sqrt(Math.max(1e-4, 1 - zeta * zeta));
     const decay = zeta * omegaN;
@@ -6141,10 +7209,46 @@
   }
 
   function stepExpression(svgEl, creature, sec, spec) {
-    const s = spec && typeof spec === "object" ? spec : {};
-    const actorId = String(s.actorId || (creature && creature.actorId) || "actor");
-    const state = String(s.state || "calm").toLowerCase();
+    const rawS = spec && typeof spec === "object" ? spec : {};
+    const actorId = String(rawS.actorId || (creature && creature.actorId) || "actor");
+    const actorOv = _getActorOverride(actorId);
+    const exprOv = actorOv && actorOv.expression && typeof actorOv.expression === "object" ? actorOv.expression : null;
     const t = Math.max(0, Number(sec) || 0);
+    let s = rawS;
+    if (exprOv) {
+      s = Object.assign({}, rawS);
+      if (exprOv.paintedEyes !== undefined) s.paintedEyes = Boolean(exprOv.paintedEyes);
+      if (Number.isFinite(Number(exprOv.eyeRadiusPx))) s.eyeRadiusPx = Number(exprOv.eyeRadiusPx);
+      if (Number.isFinite(Number(exprOv.eyeSepPx))) s.eyeSepPx = Number(exprOv.eyeSepPx);
+      if (Number.isFinite(Number(exprOv.offsetU))) s.u = (Number.isFinite(Number(rawS.u)) ? Number(rawS.u) : 0.72) + Number(exprOv.offsetU);
+      if (Number.isFinite(Number(exprOv.offsetV))) s.v = (Number.isFinite(Number(rawS.v)) ? Number(rawS.v) : 0.36) + Number(exprOv.offsetV);
+      if (exprOv.showMouth !== undefined) s.showMouth = Boolean(exprOv.showMouth);
+      if (exprOv.jawDropMouth !== undefined) s.jawDropMouth = Boolean(exprOv.jawDropMouth);
+      if (exprOv.showCheeks !== undefined) s.showCheeks = Boolean(exprOv.showCheeks);
+      if (exprOv.celebrateSparkles !== undefined) s.celebrateSparkles = Boolean(exprOv.celebrateSparkles);
+      if (Array.isArray(exprOv.clips) && exprOv.clips.length) {
+        const hitClip = exprOv.clips.find((c) => c && t >= Number(c.startSec) && t <= Number(c.endSec));
+        if (hitClip) {
+          if (hitClip.state) s.state = String(hitClip.state);
+          if (Number.isFinite(Number(hitClip.gazeX))) s.gazeX = Number(hitClip.gazeX);
+          if (Number.isFinite(Number(hitClip.gazeY))) s.gazeY = Number(hitClip.gazeY);
+        }
+      }
+    }
+    const state = String(s.state || "calm").toLowerCase();
+    const insEx = _ensureInspectorActor(actorId);
+    if (insEx) {
+      insEx.lastExpression = {
+        state,
+        paintedEyes: Boolean(s.paintedEyes),
+        eyeRadiusPx: Number.isFinite(Number(s.eyeRadiusPx)) ? Number(s.eyeRadiusPx) : 15,
+        eyeSepPx: Number.isFinite(Number(s.eyeSepPx)) ? Number(s.eyeSepPx) : null,
+        showMouth: Boolean(s.showMouth),
+        jawDropMouth: Boolean(s.jawDropMouth),
+        showCheeks: s.showCheeks !== false,
+        celebrateSparkles: Boolean(s.celebrateSparkles),
+      };
+    }
     const ink = String(s.inkColor || "#2c1a10");
     const sclera = String(s.scleraColor || "#fffdf7");
     const cheekCol = String(s.cheekColor || "#f48a7e");
@@ -6541,33 +7645,50 @@
     out += `<rect x="${(left + 7).toFixed(1)}" y="${(top + 9).toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="26" fill="rgba(44,26,16,0.28)"/>`;
     out += `<rect x="${left.toFixed(1)}" y="${top.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="26" fill="#fff8e9" stroke="${escText(ink)}" stroke-width="5"/>`;
 
-    // Title pill bar
+    // Title pill bar (dynamic badge width + fitted title font)
+    const badgeW = badge ? Math.max(92, Math.min(180, Math.round(badge.length * 10.5 + 28))) : 0;
+    const titleMaxW = Math.max(120, w - 64 - (badge ? badgeW + 14 : 0));
+    const titleFont = clamp(Math.floor(titleMaxW / Math.max(1, title.length * 0.64)), 14, 20);
+    const titleFitAttr = title.length * titleFont * 0.64 > titleMaxW
+      ? ` textLength="${titleMaxW.toFixed(1)}" lengthAdjust="spacingAndGlyphs"`
+      : "";
     out += `<rect x="${(left + 18).toFixed(1)}" y="${(top + 14).toFixed(1)}" width="${(w - 36).toFixed(1)}" height="38" rx="14" fill="#2c1a10"/>`;
-    out += `<text x="${(left + 34).toFixed(1)}" y="${(top + 40).toFixed(1)}" font-size="20" font-weight="900" letter-spacing="1.2" font-family="Noto Sans, system-ui, sans-serif" fill="#ffe89e">${escText(title)}</text>`;
+    out += `<text x="${(left + 32).toFixed(1)}" y="${(top + 40).toFixed(1)}" font-size="${titleFont}" font-weight="900" letter-spacing="0.9" font-family="Noto Sans, system-ui, sans-serif" fill="#ffe89e"${titleFitAttr}>${escText(title)}</text>`;
     if (badge) {
-      out += `<rect x="${(left + w - 134).toFixed(1)}" y="${(top + 19).toFixed(1)}" width="106" height="28" rx="14" fill="#ff6126"/>`;
-      out += `<text x="${(left + w - 81).toFixed(1)}" y="${(top + 39).toFixed(1)}" text-anchor="middle" font-size="16" font-weight="900" font-family="Noto Sans, system-ui, sans-serif" fill="#fffdf6">${escText(badge)}</text>`;
+      const badgeX = left + w - 26 - badgeW;
+      out += `<rect x="${badgeX.toFixed(1)}" y="${(top + 19).toFixed(1)}" width="${badgeW.toFixed(1)}" height="28" rx="14" fill="#ff6126"/>`;
+      out += `<text x="${(badgeX + badgeW * 0.5).toFixed(1)}" y="${(top + 39).toFixed(1)}" text-anchor="middle" font-size="15" font-weight="900" font-family="Noto Sans, system-ui, sans-serif" fill="#fffdf6">${escText(badge)}</text>`;
     }
 
     // Step boxes + pulsing liquid/energy droplets flowing left -> right
     const n = steps.length;
-    const gap = 36;
-    const padX = 26;
+    const padX = 20;
+    const gap = Math.min(30, Math.max(22, Math.round(w * 0.044)));
     const boxW = (w - padX * 2 - gap * Math.max(0, n - 1)) / n;
+    const innerW = Math.max(44, boxW - 14);
     const boxH = h - 86;
     const boxY = top + 66;
     for (let i = 0; i < n; i++) {
       const st = steps[i] || {};
       const bx = left + padX + i * (boxW + gap);
       const col = String(st.color || "#ffd859");
+      const labelStr = String(st.label || "");
       const sub = st.sub ? String(st.sub) : "";
       const highlight = Math.abs((u * n * 1.15) - (i + 0.45)) < 0.65;
+      const labelFont = clamp(Math.floor(innerW / Math.max(1, labelStr.length * 0.66)), 11, sub ? 20 : 22);
+      const labelFitAttr = labelStr.length * labelFont * 0.62 > innerW
+        ? ` textLength="${innerW.toFixed(1)}" lengthAdjust="spacingAndGlyphs"`
+        : "";
       out += `<rect x="${bx.toFixed(1)}" y="${boxY.toFixed(1)}" width="${boxW.toFixed(1)}" height="${boxH.toFixed(1)}" rx="18" fill="${escText(col)}" stroke="${escText(ink)}" stroke-width="${highlight ? "5" : "3.8"}"/>`;
       if (sub) {
-        out += `<text x="${(bx + boxW * 0.5).toFixed(1)}" y="${(boxY + boxH * 0.46).toFixed(1)}" text-anchor="middle" font-size="22" font-weight="900" font-family="Noto Sans, system-ui, sans-serif" fill="${escText(ink)}">${escText(st.label || "")}</text>`;
-        out += `<text x="${(bx + boxW * 0.5).toFixed(1)}" y="${(boxY + boxH * 0.74).toFixed(1)}" text-anchor="middle" font-size="15" font-weight="800" font-family="Noto Sans, system-ui, sans-serif" fill="${escText(ink)}" opacity="0.82">${escText(sub)}</text>`;
+        const subFont = clamp(Math.floor(innerW / Math.max(1, sub.length * 0.56)), 10, 14);
+        const subFitAttr = sub.length * subFont * 0.54 > innerW
+          ? ` textLength="${innerW.toFixed(1)}" lengthAdjust="spacingAndGlyphs"`
+          : "";
+        out += `<text x="${(bx + boxW * 0.5).toFixed(1)}" y="${(boxY + boxH * 0.46).toFixed(1)}" text-anchor="middle" font-size="${labelFont}" font-weight="900" font-family="Noto Sans, system-ui, sans-serif" fill="${escText(ink)}"${labelFitAttr}>${escText(labelStr)}</text>`;
+        out += `<text x="${(bx + boxW * 0.5).toFixed(1)}" y="${(boxY + boxH * 0.74).toFixed(1)}" text-anchor="middle" font-size="${subFont}" font-weight="800" font-family="Noto Sans, system-ui, sans-serif" fill="${escText(ink)}" opacity="0.82"${subFitAttr}>${escText(sub)}</text>`;
       } else {
-        out += `<text x="${(bx + boxW * 0.5).toFixed(1)}" y="${(boxY + boxH * 0.58).toFixed(1)}" text-anchor="middle" font-size="23" font-weight="900" font-family="Noto Sans, system-ui, sans-serif" fill="${escText(ink)}">${escText(st.label || "")}</text>`;
+        out += `<text x="${(bx + boxW * 0.5).toFixed(1)}" y="${(boxY + boxH * 0.58).toFixed(1)}" text-anchor="middle" font-size="${labelFont}" font-weight="900" font-family="Noto Sans, system-ui, sans-serif" fill="${escText(ink)}"${labelFitAttr}>${escText(labelStr)}</text>`;
       }
       if (i < n - 1) {
         const ax0 = bx + boxW + 4;
@@ -6827,7 +7948,1036 @@
     return { lightCount: lights.length, actorCount: actors.length, sec: Number(t.toFixed(3)), drawn: true };
   }
 
+  // --- MotionSkeletonClip v2 Direct Retargeting & Debug Skeleton Overlay ---
+  function _sampleClipArray(arr, fIdx, loop) {
+    if (!Array.isArray(arr) || arr.length === 0) return 0;
+    if (arr.length === 1) return Number(arr[0]) || 0;
+    const n = arr.length;
+    let i0 = Math.floor(fIdx);
+    const frac = fIdx - i0;
+    let i1;
+    if (loop) {
+      i0 = ((i0 % n) + n) % n;
+      i1 = (i0 + 1) % n;
+    } else {
+      i0 = clamp(i0, 0, n - 1);
+      i1 = clamp(i0 + 1, 0, n - 1);
+    }
+    const a = Number(arr[i0]) || 0;
+    const b = Number(arr[i1]) || 0;
+    return a + (b - a) * frac;
+  }
+
+  function sampleMotionClip(clip, tSec, opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    if (!clip || !clip.bones) {
+      return { t: 0, phase: 0, torso: { pitchDeg: 0, bobNorm: 0, spineArchDeg: 0, headCounterPitchDeg: 0, squashX: 1, squashY: 1, xShiftNorm: 0 }, bones: {}, contacts: {}, airborne: false };
+    }
+    const dur = Math.max(0.05, Number(clip.durationSec) || 1);
+    const loop = o.loop !== undefined ? Boolean(o.loop) : clip.loop !== false;
+    const speed = Number.isFinite(Number(o.speed)) ? Number(o.speed) : 1;
+    const phaseOff = Number.isFinite(Number(o.phaseOffsetSec)) ? Number(o.phaseOffsetSec) : 0;
+    let t = (Number(tSec) || 0) * speed + phaseOff;
+    t = loop ? ((t % dur) + dur) % dur : clamp(t, 0, dur);
+    const u = t / dur;
+    const tr = clip.torso || {};
+    const lenT = Math.max((tr.pitchDeg && tr.pitchDeg.length) || 0, (tr.bobNorm && tr.bobNorm.length) || 0, 2);
+    const fT = u * (lenT - (loop ? 0 : 1));
+    const torso = {
+      pitchDeg: _sampleClipArray(tr.pitchDeg, fT, loop),
+      bobNorm: _sampleClipArray(tr.bobNorm, fT, loop),
+      spineArchDeg: _sampleClipArray(tr.spineArchDeg, fT, loop),
+      headCounterPitchDeg: _sampleClipArray(tr.headCounterPitchDeg, fT, loop),
+      squashX: Array.isArray(tr.squashX) && tr.squashX.length ? _sampleClipArray(tr.squashX, fT, loop) : 1,
+      squashY: Array.isArray(tr.squashY) && tr.squashY.length ? _sampleClipArray(tr.squashY, fT, loop) : 1,
+      xShiftNorm: Array.isArray(tr.xShiftNorm) && tr.xShiftNorm.length ? _sampleClipArray(tr.xShiftNorm, fT, loop) : 0,
+    };
+    const bones = {};
+    const contacts = {};
+    let anyContact = false;
+    for (const [id, b] of Object.entries(clip.bones)) {
+      if (!b || !Array.isArray(b.upperDeg)) continue;
+      const n = b.upperDeg.length;
+      const fIdx = u * (n - (loop ? 0 : 1));
+      bones[id] = {
+        role: b.role || "limb",
+        bendDir: Number(b.bendDir) === 1 ? 1 : -1,
+        upperDeg: _sampleClipArray(b.upperDeg, fIdx, loop),
+        lowerDeg: _sampleClipArray(b.lowerDeg, fIdx, loop),
+        footYNorm: Array.isArray(b.footYNorm) && b.footYNorm.length ? _sampleClipArray(b.footYNorm, fIdx, loop) : null,
+      };
+      const ca = clip.contacts && clip.contacts[id];
+      let cIdx = Math.round(fIdx);
+      if (Array.isArray(ca) && ca.length) {
+        cIdx = loop ? ((cIdx % ca.length) + ca.length) % ca.length : clamp(cIdx, 0, ca.length - 1);
+        contacts[id] = Boolean(ca[cIdx]);
+      } else {
+        contacts[id] = false;
+      }
+      if (contacts[id]) anyContact = true;
+    }
+    return {
+      t,
+      phase: u,
+      torso,
+      bones,
+      contacts,
+      airborne: Boolean(clip.airborne) || (Object.keys(clip.contacts || {}).length > 0 && !anyContact),
+    };
+  }
+
+  function stepMotionClip(creature, clip, tSec, opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const sample = sampleMotionClip(clip, tSec, {
+      speed: o.speed !== undefined ? o.speed : 1,
+      phaseOffsetSec: o.phaseOffsetSec !== undefined ? o.phaseOffsetSec : 0,
+      loop: o.loop,
+    });
+    const bodyH = Number(o.bodyHeightPx) || (creature && Number(creature.height)) || 220;
+    const vx = Number(o.vx) || 0;
+    const vy = Number(o.vy) || 0;
+    const pitchDeg = sample.torso.pitchDeg + (Number(o.pitchOffsetDeg) || 0);
+    const spineArchDeg = sample.torso.spineArchDeg || pitchDeg * 0.45;
+    const headCounter = sample.torso.headCounterPitchDeg || 0;
+    const sqX = clamp(sample.torso.squashX || 1, 0.88, 1.14);
+    const sqY = clamp(sample.torso.squashY || 1, 0.88, 1.14);
+    const rawBobPx = sample.torso.bobNorm * bodyH * (Number(o.bobGain) || 1);
+
+    const layerAngles = {};
+    const torsoAngles = {
+      tail: spineArchDeg * 0.35,
+      pelvis: spineArchDeg * 0.18,
+      chest: spineArchDeg * 0.25,
+      spine: spineArchDeg * 0.35,
+      neck: headCounter * 0.5,
+      head: headCounter * 0.85,
+    };
+
+    const layers = (creature && Array.isArray(creature.layers)) ? creature.layers : [];
+    const layerById = {};
+    for (const l of layers) layerById[l.id] = l;
+
+    let lowestLegLocalDeltaY = -Infinity;
+    let anyLimbSwing = 0;
+    const _wrap180 = (deg) => ((deg + 180) % 360 + 360) % 360 - 180;
+
+    for (const [boneId, bSample] of Object.entries(sample.bones)) {
+      const layer = layerById[boneId];
+      const lb0 = layer && layer.bones && layer.bones[0] ? layer.bones[0] : null;
+      const lb1 = layer && layer.bones && layer.bones[1] ? layer.bones[1] : null;
+      const restU = layer && Number.isFinite(Number(layer.restUpperDeg)) ? Number(layer.restUpperDeg) : 90;
+      const restL = layer && Number.isFinite(Number(layer.restLowerRelDeg)) ? Number(layer.restLowerRelDeg) : 0;
+      // Target upper in StageKit atan2(dy, dx) frame is (90 - clipUpperDeg).
+      // Compensate painted rest-pose bone angles + torso parent inheritance contribution.
+      const parentComp = o.inheritParentRotation === false ? 0 : pitchDeg * 0.35;
+      const uStage = clamp(_wrap180((90 - bSample.upperDeg) - restU - parentComp), -135, 135);
+      const lStage = clamp(_wrap180((-bSample.lowerDeg) - restL), -145, 145);
+      const uKey = lb0 ? lb0.shortId : "u0";
+      const lKey = lb1 ? lb1.shortId : "u1";
+      layerAngles[boneId] = {};
+      layerAngles[boneId][uKey] = uStage;
+      layerAngles[boneId][lKey] = lStage;
+      if (lb0 && lb0.id) layerAngles[boneId][lb0.id] = uStage;
+      if (lb1 && lb1.id) layerAngles[boneId][lb1.id] = lStage;
+      anyLimbSwing = Math.max(anyLimbSwing, Math.abs(bSample.upperDeg) + Math.abs(bSample.lowerDeg) * 0.5);
+
+      if (layer && layer.kind === "ik-leg" && !/arm|wing/i.test(boneId) && sample.contacts[boneId]) {
+        const L1 = Number(layer.L1px) || bodyH * 0.2;
+        const L2 = Number(layer.L2px) || bodyH * 0.2;
+        const rU = (bSample.upperDeg * Math.PI) / 180;
+        const rTot = ((bSample.upperDeg + bSample.lowerDeg) * Math.PI) / 180;
+        const footYRel = Math.cos(rU) * L1 + Math.cos(rTot) * L2;
+        if (footYRel > lowestLegLocalDeltaY) lowestLegLocalDeltaY = footYRel;
+      }
+    }
+
+    const phaseRad = sample.phase * Math.PI * 2;
+    for (const layer of layers) {
+      if (layerAngles[layer.id]) continue;
+      if (layer.kind === "spring-tail" || /scarf|tail|tongue/i.test(layer.id)) {
+        const velLag = clamp(-vx * 0.045, -24, 24);
+        const flutter = Math.sin(phaseRad * 2 - 0.6) * (6 + Math.min(10, Math.abs(vx) * 0.03));
+        const flutter2 = Math.sin(phaseRad * 2 - 1.35) * (9 + Math.min(14, Math.abs(vx) * 0.04));
+        layerAngles[layer.id] = {
+          u0: velLag * 0.55 + flutter,
+          u1: velLag * 0.35 + flutter2,
+          u2: flutter2 * 0.85,
+        };
+      }
+    }
+
+    let groundFixPx = 0;
+    if (!sample.airborne && Number.isFinite(lowestLegLocalDeltaY) && creature && layers.length) {
+      const refLeg = layers.find((l) => l.kind === "ik-leg" && !/arm|wing/i.test(l.id));
+      if (refLeg) {
+        const restReach = (Number(refLeg.L1px) || 0) + (Number(refLeg.L2px) || 0);
+        if (restReach > 1) {
+          groundFixPx = clamp((restReach - lowestLegLocalDeltaY) * 0.72, -10, 32);
+        }
+      }
+    }
+    const finalBobPx = rawBobPx + groundFixPx;
+
+    return {
+      sample,
+      pitchDeg,
+      bobPx: finalBobPx,
+      bodyScaleX: sqX,
+      bodyScaleY: sqY,
+      torsoAngles,
+      layerAngles,
+      footTargets: {},
+      clipContacts: sample.contacts,
+      airborne: sample.airborne,
+      physics: {
+        worldX: Number(o.worldX) || 0,
+        worldY: Number(o.worldY) || 0,
+        vx,
+        vy,
+        ax: 0,
+        ay: sample.airborne ? 620 : 0,
+        medium: String(o.medium || "ground"),
+        family: String((clip && clip.family) || ""),
+        airborne: sample.airborne,
+        spineArchDeg,
+        torsoPitchDeg: pitchDeg,
+        headWorldDeg: pitchDeg + headCounter,
+        tipLagDeg: anyLimbSwing * 0.45,
+        landingPulse01: Math.abs(sqX - 1) * 4,
+        plantedSlipPx: 0,
+      },
+    };
+  }
+
+  function renderSkeletonOverlay(canvasOrContainer, liveSkel, refSkel, opts) {
+    if (typeof document === "undefined") return null;
+    const o = opts && typeof opts === "object" ? opts : {};
+    let canvas = null;
+    if (canvasOrContainer && canvasOrContainer.tagName === "CANVAS") {
+      canvas = canvasOrContainer;
+    } else {
+      const parent = canvasOrContainer || document.getElementById("shotCamera") || document.getElementById("stage") || document.body;
+      if (!parent) return null;
+      canvas = document.getElementById("__stageSkeletonOverlay");
+      if (!canvas) {
+        canvas = document.createElement("canvas");
+        canvas.id = "__stageSkeletonOverlay";
+        canvas.style.position = "absolute";
+        canvas.style.left = "0";
+        canvas.style.top = "0";
+        canvas.style.width = "100%";
+        canvas.style.height = "100%";
+        canvas.style.pointerEvents = "none";
+        canvas.style.zIndex = "9999";
+        parent.appendChild(canvas);
+      }
+      const w = Number(o.width) || parent.clientWidth || 1280;
+      const h = Number(o.height) || parent.clientHeight || 720;
+      if (canvas.width !== w) canvas.width = w;
+      if (canvas.height !== h) canvas.height = h;
+    }
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    if (o.clear !== false) ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    const floorY = (liveSkel && Number(liveSkel.floorY)) || (Number(o.floorY) || 0);
+    if (floorY > 0) {
+      ctx.save();
+      ctx.strokeStyle = "rgba(250, 204, 21, 0.72)";
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.moveTo(0, floorY);
+      ctx.lineTo(canvas.width, floorY);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function _drawSkel(skel, color, dashed, label) {
+      if (!skel || !skel.joints) return;
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = dashed ? 2.2 : 3.0;
+      ctx.lineCap = "round";
+      if (dashed) ctx.setLineDash([5, 4]);
+      if (Array.isArray(skel.torsoHipWorld) && Array.isArray(skel.torsoHeadWorld)) {
+        ctx.beginPath();
+        ctx.moveTo(skel.torsoHipWorld[0], skel.torsoHipWorld[1]);
+        ctx.lineTo(skel.torsoHeadWorld[0], skel.torsoHeadWorld[1]);
+        ctx.stroke();
+      }
+      for (const j of Object.values(skel.joints)) {
+        if (!j || !Array.isArray(j.rootWorld) || !Array.isArray(j.hingeWorld) || !Array.isArray(j.tipWorld)) continue;
+        ctx.beginPath();
+        ctx.moveTo(j.rootWorld[0], j.rootWorld[1]);
+        ctx.lineTo(j.hingeWorld[0], j.hingeWorld[1]);
+        ctx.lineTo(j.tipWorld[0], j.tipWorld[1]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        for (const [pt, rad] of [[j.rootWorld, 3.2], [j.hingeWorld, 4.0], [j.tipWorld, j.inContact ? 5.5 : 3.5]]) {
+          ctx.beginPath();
+          ctx.arc(pt[0], pt[1], rad, 0, Math.PI * 2);
+          if (pt === j.tipWorld && j.inContact) {
+            ctx.fillStyle = "#facc15";
+            ctx.fill();
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+          } else {
+            ctx.fillStyle = color;
+            ctx.fill();
+          }
+        }
+        if (dashed) ctx.setLineDash([5, 4]);
+      }
+      if (label && Array.isArray(skel.torsoHeadWorld)) {
+        ctx.setLineDash([]);
+        ctx.font = "bold 12px monospace";
+        ctx.fillStyle = color;
+        const yOff = dashed ? -30 : -14;
+        ctx.fillText(label, skel.torsoHeadWorld[0] - 24, skel.torsoHeadWorld[1] + yOff);
+      }
+      ctx.restore();
+    }
+
+    if (refSkel && liveSkel && !refSkel.joints && refSkel.bones) {
+      const synth = { floorY: liveSkel.floorY, torsoHipWorld: liveSkel.torsoHipWorld, torsoHeadWorld: liveSkel.torsoHeadWorld, joints: {} };
+      for (const [lid, lj] of Object.entries(liveSkel.joints || {})) {
+        const rb = refSkel.bones[lid];
+        if (!rb || !lj || !Array.isArray(lj.rootWorld)) continue;
+        const l1 = Math.max(8, Math.hypot(lj.hingeWorld[0] - lj.rootWorld[0], lj.hingeWorld[1] - lj.rootWorld[1]));
+        const l2 = Math.max(8, Math.hypot(lj.tipWorld[0] - lj.hingeWorld[0], lj.tipWorld[1] - lj.hingeWorld[1]));
+        const rU = (rb.upperDeg * Math.PI) / 180;
+        const rTot = ((rb.upperDeg + rb.lowerDeg) * Math.PI) / 180;
+        const fDir = Number(o.flipX) < 0 ? -1 : 1;
+        const hx = lj.rootWorld[0] + Math.sin(rU) * l1 * fDir;
+        const hy = lj.rootWorld[1] + Math.cos(rU) * l1;
+        const tx = hx + Math.sin(rTot) * l2 * fDir;
+        const ty = hy + Math.cos(rTot) * l2;
+        synth.joints[lid] = {
+          rootWorld: lj.rootWorld,
+          hingeWorld: [hx, hy],
+          tipWorld: [tx, ty],
+          inContact: Boolean(refSkel.contacts && refSkel.contacts[lid]),
+        };
+      }
+      _drawSkel(synth, "#22c55e", true, o.refLabel || "REF");
+    } else if (refSkel) {
+      _drawSkel(refSkel, "#22c55e", true, o.refLabel || "REF");
+    }
+    if (liveSkel) {
+      _drawSkel(liveSkel, "#38bdf8", false, o.liveLabel || "LIVE");
+    }
+    if (liveSkel && Number.isFinite(liveSkel.minFootGapPx)) {
+      ctx.save();
+      ctx.font = "bold 12px monospace";
+      ctx.fillStyle = Math.abs(liveSkel.minFootGapPx) > 16 ? "#f87171" : "#4ade80";
+      ctx.fillText("footGap=" + liveSkel.minFootGapPx.toFixed(1) + "px", 14, 24);
+      ctx.restore();
+    }
+    return canvas;
+  }
+
+  // --- Universal 12-Frame Cel Sheet Actors & VFX (shared/cel-sheet) ---
+  function resolveCelClipEntry(clips, requested) {
+    const c = clips || {};
+    if (c[requested]) return { resolvedName: requested, clip: c[requested], mismatch: false };
+    if (requested === "sprint" && c.run) return { resolvedName: "run", clip: c.run, mismatch: false };
+    if (requested === "slash" && c.attack) return { resolvedName: "attack", clip: c.attack, mismatch: false };
+    if (requested === "attack" && c.slash) return { resolvedName: "slash", clip: c.slash, mismatch: false };
+    const fallbackName = c.idle ? "idle" : (c.run ? "run" : (c.play ? "play" : (Object.keys(c)[0] || "")));
+    return {
+      resolvedName: fallbackName,
+      clip: fallbackName ? c[fallbackName] : null,
+      mismatch: Boolean(requested && fallbackName && fallbackName !== requested),
+    };
+  }
+
+  function createCelActor(opts) {
+    const o = opts || {};
+    const meta = o.meta || null;
+    const qaPass = typeof o.qaPass === "boolean"
+      ? o.qaPass
+      : (meta && typeof meta.qaPass === "boolean" ? meta.qaPass : null);
+    return {
+      id: String(o.id || "cel-actor"),
+      sheetId: String(o.sheetId || (meta && meta.id) || o.id || "cel-actor"),
+      meta,
+      img: o.img || null,
+      x: Number(o.x) || 0,
+      y: Number(o.y) || 0,
+      groundY: Number.isFinite(Number(o.groundY)) ? Number(o.groundY) : null,
+      drawH: Number(o.drawH) || 260,
+      facing: Number(o.facing) < 0 ? -1 : 1,
+      clip: String(o.clip || "idle"),
+      speedScale: Number(o.speedScale) || 1,
+      rimColor: o.rimColor || "",
+      rimAlpha: Number(o.rimAlpha) || 0,
+      rimBlur: Number(o.rimBlur) || 8,
+      cadenceFps: Number(o.cadenceFps) || 12,
+      qaPass,
+      el: o.el || null,
+      recordTelemetry: o.recordTelemetry !== false,
+      _distinctFrames: [],
+      _lastClip: "",
+      _clipTransitions: 0,
+      _clipMismatches: [],
+    };
+  }
+
+  function stepCelActor(ctx, actor, timeSec, opts) {
+    if (!ctx || !actor || !actor.img || !actor.meta) return null;
+    const o = opts || {};
+    const requestedClip = String(o.clip || actor.clip || "idle");
+    const clips = actor.meta.clips || {};
+    const resolved = resolveCelClipEntry(clips, requestedClip);
+    const clip = resolved.clip;
+    const clipName = resolved.resolvedName;
+    if (!clip || !Array.isArray(clip.frames) || !clip.frames.length) return null;
+    const qFps = Math.max(1, Number(o.cadenceFps || actor.cadenceFps || clip.fps || 12));
+    const tQuant = Math.floor(Math.max(0, Number(timeSec) || 0) * qFps) / qFps;
+    const fps = (Number(clip.fps) || 12) * (Number(o.speedScale || actor.speedScale) || 1);
+    const rawIdx = Math.floor(tQuant * Math.max(0.01, fps));
+    const loop = o.loop !== undefined ? Boolean(o.loop) : Boolean(clip.loop);
+    const seqIdx = loop ? rawIdx % clip.frames.length : clamp(rawIdx, 0, clip.frames.length - 1);
+    const fi = clip.frames[seqIdx];
+    const fw = actor.meta.frameW || 256;
+    const fh = actor.meta.frameH || 256;
+    const cols = actor.meta.cols || actor.meta.frameCount || 12;
+    const sx = (fi % cols) * fw;
+    const sy = Math.floor(fi / cols) * fh;
+    const drawH = Number(o.drawH || actor.drawH) || fh;
+    const drawW = fw * (drawH / fh);
+    const ax = actor.meta.anchor ? actor.meta.anchor.x : 0.5;
+    const ay = actor.meta.anchor ? actor.meta.anchor.y : 0.92;
+    const x = o.x !== undefined ? Number(o.x) : actor.x;
+    const y = o.y !== undefined ? Number(o.y) : actor.y;
+    const facing = (o.facing !== undefined ? Number(o.facing) : actor.facing) < 0 ? -1 : 1;
+    const rot = Number(o.rotation) || 0;
+    const alpha = o.alpha !== undefined ? clamp(Number(o.alpha), 0, 1) : 1;
+    const screenBounds = {
+      x: Number((x - drawW * ax).toFixed(1)),
+      y: Number((y - drawH * ay).toFixed(1)),
+      w: Number(drawW.toFixed(1)),
+      h: Number(drawH.toFixed(1)),
+    };
+    const footY = Number(y.toFixed(1));
+    const gY = o.groundY !== undefined ? Number(o.groundY) : actor.groundY;
+    const footGroundDeltaPx = Number.isFinite(gY) ? Number(Math.abs(y - gY).toFixed(1)) : 0;
+
+    ctx.save();
+    ctx.translate(x, y);
+    if (rot) ctx.rotate(rot);
+    ctx.scale(facing, 1);
+    ctx.globalAlpha *= alpha;
+    if ((o.rimColor || actor.rimColor) && (o.rimAlpha || actor.rimAlpha) > 0.01) {
+      ctx.shadowColor = o.rimColor || actor.rimColor;
+      ctx.shadowBlur = Number(o.rimBlur || actor.rimBlur) || 8;
+    }
+    ctx.drawImage(actor.img, sx, sy, fw, fh, -drawW * ax, -drawH * ay, drawW, drawH);
+    ctx.restore();
+
+    if (actor.recordTelemetry !== false && o.recordTelemetry !== false) {
+      const tel = ensureTelemetry();
+      if (!tel.celActors) tel.celActors = {};
+      const entry = tel.celActors[actor.id] || {
+        id: actor.id,
+        sheetId: actor.sheetId || (actor.meta && actor.meta.id) || actor.id,
+        frameCount: Number(actor.meta.frameCount) || 0,
+        activeClip: clipName,
+        requestedClip,
+        distinctFrames: [],
+        distinctFramesPlayed: 0,
+        clipTransitionCount: 0,
+        clipMismatches: [],
+        screenBounds,
+        footY,
+        footGroundDeltaPx,
+        qaPass: typeof o.qaPass === "boolean" ? o.qaPass : (typeof actor.qaPass === "boolean" ? actor.qaPass : null),
+      };
+      entry.sheetId = actor.sheetId || (actor.meta && actor.meta.id) || entry.sheetId;
+      entry.frameCount = Math.max(entry.frameCount || 0, Number(actor.meta.frameCount) || 0);
+      if (entry.activeClip && entry.activeClip !== clipName) {
+        entry.clipTransitionCount = (entry.clipTransitionCount || 0) + 1;
+      } else if (actor._lastClip && actor._lastClip !== clipName) {
+        entry.clipTransitionCount = (entry.clipTransitionCount || 0) + 1;
+      }
+      entry.activeClip = clipName;
+      entry.requestedClip = requestedClip;
+      if (!entry.distinctFrames.includes(fi)) entry.distinctFrames.push(fi);
+      entry.distinctFramesPlayed = entry.distinctFrames.length;
+      if (resolved.mismatch) {
+        const key = `${requestedClip}->${clipName}`;
+        if (!entry.clipMismatches.some((m) => `${m.requested}->${m.resolved}` === key)) {
+          entry.clipMismatches.push({ requested: requestedClip, resolved: clipName });
+        }
+      }
+      entry.screenBounds = screenBounds;
+      entry.footY = footY;
+      entry.footGroundDeltaPx = Math.max(entry.footGroundDeltaPx || 0, footGroundDeltaPx);
+      if (typeof o.qaPass === "boolean") entry.qaPass = o.qaPass;
+      else if (typeof actor.qaPass === "boolean") entry.qaPass = actor.qaPass;
+      tel.celActors[actor.id] = entry;
+      actor._lastClip = clipName;
+    }
+
+    const domEl = o.el || actor.el || (typeof document !== "undefined" && document.querySelector
+      ? document.querySelector(`[data-cel-actor="${actor.id}"]`)
+      : null);
+    if (domEl && domEl.setAttribute) {
+      domEl.setAttribute("data-cel-state", `${clipName}:${fi}`);
+    }
+
+    return {
+      frame: fi,
+      seqIdx,
+      clipName,
+      requestedClip,
+      clipMismatch: resolved.mismatch,
+      done: !loop && rawIdx >= clip.frames.length,
+      screenBounds,
+      footY,
+      footGroundDeltaPx,
+    };
+  }
+
+  // --- Universal 12-Frame Cel Sheet Real-Motion & Contact Helpers ---
+  function getCelLandmarkWorld(actor, landmarkName, poseOpts) {
+    if (!actor || !actor.meta) return null;
+    const o = poseOpts || {};
+    const frameIdx = o.frameIdx !== undefined
+      ? clamp(Math.floor(Number(o.frameIdx) || 0), 0, Math.max(0, (actor.meta.frameCount || 12) - 1))
+      : (actor.lastFrameIdx !== undefined ? actor.lastFrameIdx : 0);
+    const frameMeta = (Array.isArray(actor.meta.frames) && actor.meta.frames[frameIdx]) || null;
+    const lmMap = (frameMeta && frameMeta.landmarks) || actor.meta.landmarks || null;
+    const fallbackAliases = {
+      nose: "frontTip",
+      mouth: "frontTip",
+      pincerTip: "frontTip",
+      stingerTip: "topTip",
+      tailGrab: "rearTip",
+      headTop: "topTip",
+    };
+    let pt = lmMap && lmMap[landmarkName];
+    if (!Array.isArray(pt) && lmMap && fallbackAliases[landmarkName]) {
+      pt = lmMap[fallbackAliases[landmarkName]];
+    }
+    if (!Array.isArray(pt) && actor.meta.landmarks) {
+      pt = actor.meta.landmarks[landmarkName] || actor.meta.landmarks[fallbackAliases[landmarkName]];
+    }
+    if (!Array.isArray(pt) || pt.length !== 2) {
+      pt = [0.5, 0.5];
+    }
+    const fw = actor.meta.frameW || 256;
+    const fh = actor.meta.frameH || 256;
+    const drawH = Number(o.drawH || actor.lastDrawH || actor.drawH) || fh;
+    const drawW = Number(o.drawW || actor.lastDrawW) || (fw * (drawH / fh));
+    const ax = actor.meta.anchor ? actor.meta.anchor.x : 0.5;
+    const ay = actor.meta.anchor ? actor.meta.anchor.y : 0.92;
+    const x = o.x !== undefined ? Number(o.x) : (actor.lastWorldPos ? actor.lastWorldPos.x : actor.x);
+    const y = o.y !== undefined ? Number(o.y) : (actor.lastWorldPos ? actor.lastWorldPos.y : actor.y);
+    const facing = (o.facing !== undefined ? Number(o.facing) : (actor.lastWorldPos ? actor.lastWorldPos.facing : actor.facing)) < 0 ? -1 : 1;
+    const localX = (Number(pt[0]) - ax) * drawW * facing;
+    const localY = (Number(pt[1]) - ay) * drawH;
+    return {
+      x: Number((x + localX).toFixed(1)),
+      y: Number((y + localY).toFixed(1)),
+      u: Number(pt[0]),
+      v: Number(pt[1]),
+      frameIdx,
+      landmarkName,
+    };
+  }
+
+  function solveCelContact(attacker, attackerLandmark, target, targetLandmark, opts) {
+    const o = opts || {};
+    const maxShiftPx = Number.isFinite(Number(o.maxShiftPx)) ? Math.max(0, Number(o.maxShiftPx)) : 140;
+    const pA = getCelLandmarkWorld(attacker, attackerLandmark, o.attackerPose);
+    const pB = getCelLandmarkWorld(target, targetLandmark, o.targetPose);
+    if (!pA || !pB) {
+      return { contactX: 0, contactY: 0, dxToAlign: 0, errorPx: 999, alignedAttackerX: 0, alignedTargetX: 0 };
+    }
+    const rawDx = pB.x - pA.x;
+    const gapPx = Number(o.gapPx) || 0;
+    const dir = rawDx >= 0 ? 1 : -1;
+    const desiredDx = rawDx - dir * gapPx;
+    const clampedDx = clamp(desiredDx, -maxShiftPx, maxShiftPx);
+    const rawAttX = (o.attackerPose && o.attackerPose.x !== undefined)
+      ? Number(o.attackerPose.x)
+      : (attacker.lastWorldPos ? attacker.lastWorldPos.x : attacker.x);
+    const rawTgtX = (o.targetPose && o.targetPose.x !== undefined)
+      ? Number(o.targetPose.x)
+      : (target.lastWorldPos ? target.lastWorldPos.x : target.x);
+    const alignedAttackerX = Number((rawAttX + clampedDx).toFixed(1));
+    const alignedTargetX = Number(rawTgtX.toFixed(1));
+    const alignedPAx = pA.x + clampedDx;
+    const errorPx = Number(Math.hypot(pB.x - alignedPAx, pB.y - pA.y).toFixed(1));
+    const contactX = Number(((alignedPAx + pB.x) * 0.5).toFixed(1));
+    const contactY = Number(((pA.y + pB.y) * 0.5).toFixed(1));
+
+    if (o.recordTelemetry !== false && attacker && target) {
+      const tel = ensureTelemetry();
+      if (!tel.celActors) tel.celActors = {};
+      if (tel.celActors[attacker.id]) {
+        tel.celActors[attacker.id].activeLandmark = attackerLandmark;
+        const prev = tel.celActors[attacker.id].contactErrorPx;
+        tel.celActors[attacker.id].contactErrorPx = Number.isFinite(prev) ? Math.min(prev, errorPx) : errorPx;
+      }
+      if (!tel.interactions || typeof tel.interactions !== "object") tel.interactions = {};
+      const iid = `${attacker.id}<->${target.id}:${String(o.kind || "cel-contact")}`;
+      tel.interactions[iid] = {
+        id: iid,
+        a: String(attacker.id),
+        b: String(target.id),
+        type: String(o.kind || "cel-contact"),
+        active: true,
+        intensity: Number(clamp(1 - errorPx / 200, 0.25, 1).toFixed(3)),
+        distPx: errorPx,
+        contactX,
+        contactY,
+      };
+    }
+    return {
+      contactX,
+      contactY,
+      dxToAlign: Number(clampedDx.toFixed(1)),
+      errorPx,
+      alignedAttackerX,
+      alignedTargetX,
+      attackerPoint: pA,
+      targetPoint: pB,
+    };
+  }
+
+  function sampleRealMotionTrajectory(x0, x1, tSec, durSec, motionProfile, opts) {
+    const o = opts || {};
+    const dur = Math.max(0.1, Number(durSec) || 1);
+    const t = clamp(Number(tSec) || 0, 0, dur);
+    const mp = motionProfile || {};
+    const duty = clamp(Number(mp.moveBurstDuty) || 0.72, 0.28, 1.0);
+    const burstHz = clamp(Number(mp.burstHz) || 0.85, 0.3, 2.5);
+    const bobAmp = clamp(Number(mp.bobBodyHeights) || 0.04, 0, 0.16);
+    const phaseShift = Number(o.phaseOffset) || 0;
+
+    // Speed envelope: smooth burst-and-pause pulses normalized so total integral over [0, dur] === 1
+    function rawSpeed(u) {
+      const edge = Math.sin(clamp(u, 0, 1) * Math.PI);
+      const envEdge = Math.pow(Math.max(0.08, edge), 0.32);
+      if (duty >= 0.96) return envEdge;
+      const cyc = (u * dur * burstHz + phaseShift) % 1;
+      const frac = cyc < 0 ? cyc + 1 : cyc;
+      if (frac > duty) return 0.04; // brief pause (zero foot-slide via idle hold!)
+      const local = frac / duty;
+      return envEdge * Math.sin(local * Math.PI);
+    }
+
+    const N = 60;
+    let totalW = 0;
+    let accW = 0;
+    const tNorm = t / dur;
+    for (let i = 0; i < N; i++) {
+      const uMid = (i + 0.5) / N;
+      const w = rawSpeed(uMid);
+      totalW += w;
+      if (uMid <= tNorm) accW += w;
+    }
+    const progress = totalW > 1e-6 ? clamp(accW / totalW, 0, 1) : tNorm;
+    const distSpan = Number(x1) - Number(x0);
+    const x = Number(x0) + distSpan * progress;
+    const curW = rawSpeed(tNorm);
+    const vxPxPerSec = totalW > 1e-6 ? (distSpan * (curW * N / totalW)) / dur : 0;
+    const cumDistPx = Math.abs(distSpan) * progress;
+    const moving = Math.abs(vxPxPerSec) >= (Number(o.stopSpeedPx) || 14);
+    const bobNorm = moving ? Math.abs(Math.sin(t * (Number(mp.cycleHz) || 3.0) * Math.PI)) * bobAmp : 0;
+
+    return {
+      x: Number(x.toFixed(2)),
+      vxPxPerSec: Number(vxPxPerSec.toFixed(2)),
+      cumDistPx: Number(cumDistPx.toFixed(2)),
+      moving,
+      bobNorm: Number(bobNorm.toFixed(4)),
+      progress: Number(progress.toFixed(4)),
+    };
+  }
+
+  function stepDistanceLockedCelActor(ctx, actor, timeSec, opts) {
+    if (!ctx || !actor || !actor.img || !actor.meta) return null;
+    const o = opts || {};
+    const mp = o.motionProfile || actor.meta.motionProfile || {};
+    const requestedClip = String(o.clip || actor.clip || "walk");
+    const isLoco = requestedClip === "walk" || requestedClip === "run" || requestedClip === "sprint" || requestedClip === "stalk";
+    const vx = o.vxPxPerSec !== undefined ? Number(o.vxPxPerSec) : null;
+    const stopSpeed = Number(o.stopSpeedPx) || 14;
+    const isPaused = isLoco && vx !== null && Math.abs(vx) < stopSpeed && o.forceMoving !== true;
+
+    const effectiveClipName = isPaused && actor.meta.clips && actor.meta.clips.idle ? "idle" : requestedClip;
+    const clips = actor.meta.clips || {};
+    const resolved = resolveCelClipEntry(clips, effectiveClipName);
+    const clip = resolved.clip;
+    const clipName = resolved.resolvedName;
+    if (!clip || !Array.isArray(clip.frames) || !clip.frames.length) return null;
+
+    const fw = actor.meta.frameW || 256;
+    const fh = actor.meta.frameH || 256;
+    const baseDrawH = Number(o.drawH || actor.drawH) || fh;
+    const baseDrawW = fw * (baseDrawH / fh);
+
+    // Distance-locked stride calculation
+    const refBodyLenNorm = (actor.meta.landmarks && Number(actor.meta.landmarks.bodyLengthNorm)) || 0.85;
+    const bodyLengthPx = Math.max(40, baseDrawW * refBodyLenNorm);
+    const strideBL = Number(mp.strideBodyLengths) || (requestedClip === "run" ? 0.95 : 0.82);
+    const stridePx = Math.max(24, Number(o.stridePx) || (bodyLengthPx * strideBL));
+
+    let seqIdx = 0;
+    let impliedDistPx = 0;
+    let stridePhase = 0;
+    const loop = o.loop !== undefined ? Boolean(o.loop) : Boolean(clip.loop);
+    let done = false;
+
+    if (isLoco && !isPaused && o.cumDistPx !== undefined && Number.isFinite(Number(o.cumDistPx))) {
+      const dist = Math.max(0, Number(o.cumDistPx));
+      const cycles = dist / stridePx;
+      stridePhase = cycles - Math.floor(cycles);
+      seqIdx = Math.floor(cycles * clip.frames.length) % clip.frames.length;
+      impliedDistPx = dist;
+    } else {
+      const localT = o.clipLocalSec !== undefined ? Math.max(0, Number(o.clipLocalSec) || 0) : Math.max(0, Number(timeSec) || 0);
+      const qFps = Math.max(1, Number(o.cadenceFps || actor.cadenceFps || clip.fps || 12));
+      const tQuant = Math.floor(localT * qFps) / qFps;
+      const fps = (Number(clip.fps) || 12) * (Number(o.speedScale || actor.speedScale) || 1);
+      const rawIdx = Math.floor(tQuant * Math.max(0.01, fps));
+      done = !loop && rawIdx >= clip.frames.length;
+      seqIdx = loop ? rawIdx % clip.frames.length : clamp(rawIdx, 0, clip.frames.length - 1);
+      impliedDistPx = (isLoco && !isPaused) ? ((localT * fps) / Math.max(1, clip.frames.length)) * stridePx : 0;
+    }
+
+    const fi = clip.frames[seqIdx];
+    const frameMeta = (Array.isArray(actor.meta.frames) && actor.meta.frames[fi]) || null;
+
+    // Gentle pose-height normalization so upright howl/recoil frames match locomotion proportions
+    let scaleComp = 1.0;
+    if (o.normalizePoseScale !== false && frameMeta && Number(frameMeta.h) > 10 && Number(mp.refBodyHeightPx) > 10) {
+      const ratio = Number(mp.refBodyHeightPx) / Number(frameMeta.h);
+      // Softly blend toward equal body height while keeping dramatic vertical poses legible
+      scaleComp = clamp(1.0 + (ratio - 1.0) * 0.65, 0.78, 1.18);
+    }
+    const drawH = baseDrawH * scaleComp;
+    const drawW = fw * (drawH / fh);
+    const cols = actor.meta.cols || actor.meta.frameCount || 12;
+    const sx = (fi % cols) * fw;
+    const sy = Math.floor(fi / cols) * fh;
+    const ax = actor.meta.anchor ? actor.meta.anchor.x : 0.5;
+    const ay = actor.meta.anchor ? actor.meta.anchor.y : 0.92;
+    const x = o.x !== undefined ? Number(o.x) : actor.x;
+    const baseY = o.y !== undefined ? Number(o.y) : actor.y;
+    const bobMax = Math.min(12, Math.max(0, Number(mp.bobBodyHeights || 0.03) * baseDrawH * 0.55));
+    const bobY = (isLoco && !isPaused) ? -Math.sin(stridePhase * Math.PI) * bobMax : 0;
+    const y = baseY + bobY;
+    const facing = (o.facing !== undefined ? Number(o.facing) : actor.facing) < 0 ? -1 : 1;
+    const rot = Number(o.rotation) || 0;
+    const alpha = o.alpha !== undefined ? clamp(Number(o.alpha), 0, 1) : 1;
+    const gY = o.groundY !== undefined ? Number(o.groundY) : actor.groundY;
+    const footGroundDeltaPx = Number.isFinite(gY) ? Number(Math.abs(y - gY).toFixed(1)) : 0;
+
+    // Cel-Plus continuous micro-physics: volume-preserving squash/stretch + velocity lean
+    let squashY = 1.0;
+    if (o.squashStretch !== false) {
+      if (isLoco && !isPaused) {
+        // Subtle squash near foot plant (phase ~0 or ~1), slight stretch mid-bound (phase ~0.5)
+        squashY += (Math.sin(stridePhase * Math.PI) - 0.35) * 0.065;
+      }
+      const impactPulse = clamp(Number(o.impactPulse) || 0, 0, 1);
+      if (impactPulse > 0.01) squashY -= impactPulse * 0.085;
+      squashY = clamp(squashY, 0.88, 1.12);
+    }
+    const squashX = 1.0 / squashY;
+    const leanRad = (isLoco && !isPaused && vx !== null && o.velocityLean !== false)
+      ? clamp((vx / 260) * 0.048, -0.055, 0.055) * facing
+      : 0;
+
+    // Deterministic painted desert dust puffs behind trailing paw on locomotion contacts
+    if (o.emitDust !== false && isLoco && !isPaused && o.cumDistPx !== undefined && Number(o.cumDistPx) > 4 && typeof ctx.beginPath === "function" && typeof ctx.arc === "function" && typeof ctx.fill === "function") {
+      const puffPhase = (Math.max(0, Number(o.cumDistPx)) / stridePx) % 1;
+      const puffDir = vx !== null ? (vx >= 0 ? -1 : 1) : -facing;
+      for (let pi = 0; pi < 2; pi++) {
+        const localP = (puffPhase + pi * 0.45) % 1;
+        if (localP > 0.55) continue;
+        const k = localP / 0.55;
+        const px = x + puffDir * (drawW * 0.20 + k * 28);
+        const py = baseY - 4 - k * 14;
+        const pr = 5 + k * 13;
+        ctx.save();
+        ctx.fillStyle = o.dustColor || "rgba(214, 179, 134, " + ((1 - k) * 0.36).toFixed(3) + ")";
+        ctx.beginPath();
+        ctx.arc(px, py, pr, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    // Save exact drawn frame state so getCelLandmarkWorld & solveCelContact align pixel-exact
+    actor.lastFrameIdx = fi;
+    actor.lastDrawH = drawH;
+    actor.lastDrawW = drawW;
+    actor.lastScaleComp = scaleComp;
+    actor.lastBobY = bobY;
+    actor.lastWorldPos = { x, y, baseY, facing };
+
+    const screenBounds = {
+      x: Number((x - drawW * ax).toFixed(1)),
+      y: Number((y - drawH * ay).toFixed(1)),
+      w: Number(drawW.toFixed(1)),
+      h: Number(drawH.toFixed(1)),
+    };
+
+    ctx.save();
+    ctx.translate(x, y);
+    if (rot || leanRad) ctx.rotate(rot + leanRad);
+    ctx.scale(facing * squashX, squashY);
+    ctx.globalAlpha *= alpha;
+    if ((o.rimColor || actor.rimColor) && (o.rimAlpha || actor.rimAlpha) > 0.01) {
+      ctx.shadowColor = o.rimColor || actor.rimColor;
+      ctx.shadowBlur = Number(o.rimBlur || actor.rimBlur) || 6;
+    }
+    ctx.drawImage(actor.img, sx, sy, fw, fh, -drawW * ax, -drawH * ay, drawW, drawH);
+    ctx.restore();
+
+    const actualDist = o.cumDistPx !== undefined ? Math.max(0, Number(o.cumDistPx)) : 0;
+    const footSlideRatio = actualDist >= 20
+      ? Number((Math.abs(impliedDistPx - actualDist) / actualDist).toFixed(3))
+      : 0;
+
+    if (actor.recordTelemetry !== false && o.recordTelemetry !== false) {
+      const tel = ensureTelemetry();
+      if (!tel.celActors) tel.celActors = {};
+      const entry = tel.celActors[actor.id] || {
+        id: actor.id,
+        sheetId: actor.sheetId || (actor.meta && actor.meta.id) || actor.id,
+        frameCount: Number(actor.meta.frameCount) || 0,
+        activeClip: clipName,
+        requestedClip,
+        distinctFrames: [],
+        distinctFramesPlayed: 0,
+        clipTransitionCount: 0,
+        clipMismatches: [],
+        screenBounds,
+        footY: Number(y.toFixed(1)),
+        footGroundDeltaPx,
+        stridePx: Number(stridePx.toFixed(1)),
+        cumDistPx: Number(actualDist.toFixed(1)),
+        footSlideRatio,
+        qaPass: typeof o.qaPass === "boolean" ? o.qaPass : (typeof actor.qaPass === "boolean" ? actor.qaPass : null),
+      };
+      if (actor._lastClip && actor._lastClip !== clipName) {
+        entry.clipTransitionCount = (entry.clipTransitionCount || 0) + 1;
+      }
+      entry.activeClip = clipName;
+      entry.requestedClip = requestedClip;
+      if (!entry.distinctFrames.includes(fi)) entry.distinctFrames.push(fi);
+      entry.distinctFramesPlayed = entry.distinctFrames.length;
+      entry.screenBounds = screenBounds;
+      entry.footY = Number(y.toFixed(1));
+      entry.footGroundDeltaPx = Math.max(Number(entry.footGroundDeltaPx || 0), footGroundDeltaPx);
+      entry.stridePx = Number(stridePx.toFixed(1));
+      entry.cumDistPx = Math.max(Number(entry.cumDistPx || 0), Number(actualDist.toFixed(1)));
+      entry.footSlideRatio = Number(Math.max(Number(entry.footSlideRatio || 0), footSlideRatio).toFixed(3));
+      if (resolved.mismatch) {
+        const exists = entry.clipMismatches.some((m) => m.requested === requestedClip && m.resolved === clipName);
+        if (!exists) entry.clipMismatches.push({ requested: requestedClip, resolved: clipName });
+      }
+      tel.celActors[actor.id] = entry;
+      actor._lastClip = clipName;
+    }
+
+    const domEl = o.el || actor.el || (typeof document !== "undefined" && document.querySelector
+      ? document.querySelector(`[data-cel-actor="${actor.id}"]`)
+      : null);
+    if (domEl && domEl.setAttribute) {
+      domEl.setAttribute("data-cel-state", `${clipName}:${fi}`);
+    }
+
+    return {
+      frame: fi,
+      seqIdx,
+      clipName,
+      requestedClip,
+      clipMismatch: resolved.mismatch,
+      done,
+      isPaused,
+      stridePx: Number(stridePx.toFixed(1)),
+      footSlideRatio,
+      scaleComp: Number(scaleComp.toFixed(3)),
+      bobY: Number(bobY.toFixed(1)),
+      screenBounds,
+      footY: Number(y.toFixed(1)),
+      footGroundDeltaPx,
+    };
+  }
+
+  function stepPairedClashClip(ctx, clashSheet, ageSec, x, y, drawH, opts) {
+    if (!ctx || !clashSheet || !clashSheet.img || !clashSheet.meta) return null;
+    const o = opts || {};
+    const meta = clashSheet.meta;
+    const clipName = String(o.clip || (meta.clips && meta.clips.clash ? "clash" : (meta.clips && meta.clips.play ? "play" : Object.keys(meta.clips || {})[0] || "clash")));
+    const clip = (meta.clips && meta.clips[clipName]) || { frames: [0], fps: 8, loop: false };
+    const fps = (Number(clip.fps) || 8) * (Number(o.speedScale) || 1);
+    const localT = Math.max(0, Number(ageSec) || 0);
+    const rawIdx = Math.floor(localT * Math.max(0.1, fps));
+    const seqIdx = o.loop ? (rawIdx % clip.frames.length) : clamp(rawIdx, 0, clip.frames.length - 1);
+    const fi = clip.frames[seqIdx];
+    const fw = meta.frameW || 512;
+    const fh = meta.frameH || 512;
+    const cols = meta.cols || meta.frameCount || 4;
+    const sx = (fi % cols) * fw;
+    const sy = Math.floor(fi / cols) * fh;
+    const h = Number(drawH) || 340;
+    const w = fw * (h / fh);
+    const ax = meta.anchor ? meta.anchor.x : 0.5;
+    const ay = meta.anchor ? meta.anchor.y : 0.92;
+    const gY = o.groundY !== undefined ? Number(o.groundY) : y;
+    const squash = 1 - Math.max(0, 1 - localT * 4) * 0.06;
+
+    // Grounded soft contact shadow spanning both grappling silhouettes
+    if (o.shadow !== false) {
+      ctx.save();
+      ctx.translate(x, gY + 4);
+      ctx.scale(1, 0.16);
+      const sg = ctx.createRadialGradient(0, 0, w * 0.06, 0, 0, w * 0.44);
+      sg.addColorStop(0, "rgba(12, 8, 6, 0.42)");
+      sg.addColorStop(1, "rgba(12, 8, 6, 0)");
+      ctx.fillStyle = sg;
+      ctx.beginPath(); ctx.arc(0, 0, w * 0.44, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale((o.facing < 0 ? -1 : 1) / squash, squash);
+    if (o.rimColor) {
+      ctx.shadowColor = o.rimColor;
+      ctx.shadowBlur = Number(o.rimBlur) || 8;
+    }
+    ctx.drawImage(clashSheet.img, sx, sy, fw, fh, -w * ax, -h * ay, w, h);
+    ctx.restore();
+
+    if (o.recordTelemetry !== false) {
+      const tel = ensureTelemetry();
+      if (!tel.interactions || typeof tel.interactions !== "object") tel.interactions = {};
+      const actorAId = String(o.actorAId || "actorA");
+      const actorBId = String(o.actorBId || "actorB");
+      const iid = `${actorAId}<->${actorBId}:paired-clash`;
+      tel.interactions[iid] = {
+        id: iid, a: actorAId, b: actorBId, type: "paired-clash",
+        active: true, intensity: 1, distPx: 0, contactX: Number(x.toFixed(1)), contactY: Number((y - h * 0.45).toFixed(1)),
+      };
+      if (tel.celActors) {
+        if (tel.celActors[actorAId]) tel.celActors[actorAId].contactErrorPx = 0;
+        if (tel.celActors[actorBId]) tel.celActors[actorBId].contactErrorPx = 0;
+      }
+    }
+    return { frame: fi, seqIdx, done: !o.loop && rawIdx >= clip.frames.length, width: w, height: h };
+  }
+
+  function stepCloseupReactPanel(ctx, actor, clipName, frameIdxOffset, W, H, opts) {
+    if (!ctx || !actor || !actor.img || !actor.meta) return null;
+    const o = opts || {};
+    const meta = actor.meta;
+    const clip = (meta.clips && meta.clips[clipName]) || (meta.clips && meta.clips.closeup) || null;
+    if (!clip || !Array.isArray(clip.frames) || !clip.frames.length) return null;
+    const idx = clamp(Math.floor(Number(frameIdxOffset) || 0), 0, clip.frames.length - 1);
+    const fi = clip.frames[idx];
+    const fw = meta.frameW || 512;
+    const fh = meta.frameH || 512;
+    const cols = meta.cols || meta.frameCount || 12;
+    const sx = (fi % cols) * fw;
+    const sy = Math.floor(fi / cols) * fh;
+
+    // Gentle push-in + warm cinematic vignette backing (keeps background mood legible)
+    const prog = clamp(Number(o.progress) || 0, 0, 1);
+    const zoom = 1.0 + prog * (Number(o.zoomAmp) || 0.08);
+    const bgWash = o.bgWash || "rgba(18, 16, 28, 0.56)";
+    ctx.save();
+    ctx.fillStyle = bgWash;
+    ctx.fillRect(0, 0, W, H);
+    const glowColor = o.glowColor || "rgba(251, 191, 36, 0.22)";
+    const cx = W * (o.cxNorm !== undefined ? Number(o.cxNorm) : 0.5);
+    const cy = H * (o.cyNorm !== undefined ? Number(o.cyNorm) : 0.44);
+    const rg = ctx.createRadialGradient(cx, cy, W * 0.08, cx, cy, W * 0.62);
+    rg.addColorStop(0, glowColor);
+    rg.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = rg;
+    ctx.fillRect(0, 0, W, H);
+
+    const drawH = (Number(o.drawH) || Math.round(W * 0.78)) * zoom;
+    const drawW = fw * (drawH / fh);
+    ctx.translate(cx, cy);
+    ctx.scale(o.facing < 0 ? -1 : 1, 1);
+    if (o.rimColor) {
+      ctx.shadowColor = o.rimColor;
+      ctx.shadowBlur = Number(o.rimBlur) || 16;
+    }
+    ctx.drawImage(actor.img, sx, sy, fw, fh, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
+    ctx.restore();
+
+    if (actor.recordTelemetry !== false && o.recordTelemetry !== false) {
+      const tel = ensureTelemetry();
+      if (!tel.celActors) tel.celActors = {};
+      const entry = tel.celActors[actor.id] || {
+        id: actor.id,
+        sheetId: actor.sheetId || meta.id || actor.id,
+        frameCount: Number(meta.frameCount) || 0,
+        activeClip: clipName,
+        requestedClip: clipName,
+        distinctFrames: [],
+        distinctFramesPlayed: 0,
+        clipTransitionCount: 0,
+        clipMismatches: [],
+        screenBounds: { x: cx - drawW * 0.5, y: cy - drawH * 0.5, w: drawW, h: drawH },
+        footY: Number(actor.groundY || cy),
+        footGroundDeltaPx: 0,
+        qaPass: typeof actor.qaPass === "boolean" ? actor.qaPass : null,
+      };
+      if (!entry.distinctFrames.includes(fi)) entry.distinctFrames.push(fi);
+      entry.distinctFramesPlayed = entry.distinctFrames.length;
+      entry.activeClip = clipName;
+      tel.celActors[actor.id] = entry;
+    }
+    return { frame: fi, drawW, drawH };
+  }
+
+  function spawnCelFx(ctx, fxSheet, ageSec, x, y, drawSize, opts) {
+    if (!ctx || !fxSheet || !fxSheet.img || !fxSheet.meta) return false;
+    const o = opts || {};
+    const clipName = String(o.clip || "play");
+    const actor = createCelActor({
+      id: fxSheet.id || "cel-fx",
+      sheetId: fxSheet.id || "cel-fx",
+      meta: fxSheet.meta,
+      img: fxSheet.img,
+      x, y, drawH: drawSize || 240,
+      facing: o.facing, clip: clipName,
+      speedScale: o.speedScale || 1,
+      cadenceFps: o.cadenceFps || 24,
+      recordTelemetry: Boolean(o.recordTelemetry),
+    });
+    const res = stepCelActor(ctx, actor, Math.max(0, Number(ageSec) || 0), {
+      loop: Boolean(o.loop), rotation: o.rotation || 0, alpha: o.alpha !== undefined ? o.alpha : 1,
+      recordTelemetry: Boolean(o.recordTelemetry),
+    });
+    return Boolean(res && !res.done);
+  }
+
   return {
+    createCelActor,
+    stepCelActor,
+    stepDistanceLockedCelActor,
+    stepPairedClashClip,
+    stepCloseupReactPanel,
+    getCelLandmarkWorld,
+    solveCelContact,
+    sampleRealMotionTrajectory,
+    spawnCelFx,
     clamp,
     lerp,
     easeOutCubic,
@@ -6879,6 +9029,14 @@
     stepDisneyGlow,
     resetStageTelemetry,
     getStageTelemetry,
+    setAnimationOverrides,
+    getAnimationOverrides,
+    getStageInspectorState,
+    getActorMotionSample,
+    registerSpriteActorForInspector,
+    setInspectorOverlay,
+    renderInspectorOverlay,
+    evalOverrideKeyframes,
     createRig,
     aimBoneAt,
     cueImpulse,
@@ -6921,6 +9079,9 @@
     stepArticulatedGait,
     createArticulatedCreature,
     stepArticulatedCreature,
+    sampleMotionClip,
+    stepMotionClip,
+    renderSkeletonOverlay,
     MEDIUM_PROFILES,
     computeEquilibriumPitchDeg,
     projectPitchToManifold,

@@ -121,7 +121,16 @@ test("createCommunityEngager enforces daily caps, dedupe, own-channel exclusion,
         return `Watching "${video.title}" just blew my mind with the biology detail! Totally inspired me to research it deeper and animate our own angle.`;
       },
     });
-    engager.updateConfig({ maxCommentsPerDay: 2, maxLikesPerDay: 2, spacingMs: 0, accountId: "slopaioftheday" });
+    engager.updateConfig({
+      enabled: true,
+      autoEngageOnBenchmark: true,
+      likeInspiringVideos: true,
+      allowFallbackTemplates: true,
+      maxCommentsPerDay: 2,
+      maxLikesPerDay: 2,
+      spacingMs: 0,
+      accountId: "slopaioftheday",
+    });
 
     const report = {
       highPerformers: [
@@ -326,7 +335,15 @@ test("engageFromBenchmark skips GMod, Godzilla, Hydraulic Press, and mating clic
       sleepFn: async () => {},
       generateFn: async (_p, { video }) => `Really enjoyed "${video.title}" — going to research the real biology behind it and animate our own take!`,
     });
-    engager.updateConfig({ maxCommentsPerDay: 5, maxLikesPerDay: 5, spacingMs: 0, accountId: "slopaioftheday" });
+    engager.updateConfig({
+      enabled: true,
+      autoEngageOnBenchmark: true,
+      likeInspiringVideos: true,
+      maxCommentsPerDay: 5,
+      maxLikesPerDay: 5,
+      spacingMs: 0,
+      accountId: "slopaioftheday",
+    });
 
     const res = await engager.engageFromBenchmark({
       report: {

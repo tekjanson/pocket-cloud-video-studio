@@ -13,50 +13,207 @@
 <div class="app-shell">
   <header class="topbar">
     <div class="topbar-left">
-      <a class="back-link" href="/" aria-label="Back to Pocket Cloud">←</a>
+      <a class="back-link pc-btn" href="/" aria-label="Back to Pocket Cloud">
+        <svg class="vs-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>
+      </a>
       <div class="brand">
-        <span class="badge">YT</span>
+        <span class="badge">VS</span>
         <h1 class="pc-brand-h1">Video Studio</h1>
       </div>
       <select id="project-select" class="project-select" aria-label="Select video project"></select>
-      <button id="new-project-btn" class="btn btn-accent" type="button">+ New from Ramble</button>
+      <div id="studio-mode-switch" class="mode-switch vs-glider-track" role="tablist" aria-label="Studio workspace mode">
+        <span class="pc-glider" aria-hidden="true"></span>
+        <button id="mode-auto-btn" class="mode-btn active" type="button" role="tab" aria-selected="true" data-studio-mode="auto">Studio</button>
+        <button id="mode-manual-btn" class="mode-btn" type="button" role="tab" aria-selected="false" data-studio-mode="manual">Manual</button>
+      </div>
     </div>
     <div class="topbar-right">
-      <button id="burner-btn" class="btn" type="button">🔥 Burner (Off)</button>
-      <button id="pipeline-status-pill" class="btn pill-btn" type="button">📡 Pipeline: checking…</button>
-      <button id="daily-btn" class="btn" type="button">🤖 Daily Slop</button>
-      <button id="github-btn" class="btn" type="button">📦 GitHub Video</button>
-      <button id="voices-btn" class="btn" type="button">🎙 Voice Clone</button>
-      <button id="colab-btn" class="btn" type="button">⚡ Colab GPU</button>
-      <button id="veo-btn" class="btn btn-accent" type="button">🎥 Veo 3.1 / Flow</button>
-      <button id="workbench-btn" class="btn" type="button">📋 Workbench</button>
-      <button id="youtube-btn" class="btn btn-sky" type="button">▶ YouTube</button>
-      <span id="gpu-pill" class="pill">Voice GPU: checking…</span>
+      <button id="pipeline-status-pill" class="btn pill-btn pc-btn" type="button" title="Open live pipeline monitor">
+        <span class="vs-status-dot" aria-hidden="true"></span>
+        <span id="pipeline-status-text">Pipeline: checking…</span>
+      </button>
+
+      <div class="vs-menu" data-menu-kind="action">
+        <button id="tools-menu-btn" class="btn btn-ghost pc-btn vs-menu-trigger" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="tools-menu-panel">
+          <svg class="vs-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+          <span>Tools</span>
+          <span id="tools-live-dot" class="vs-trigger-dot" hidden aria-hidden="true"></span>
+          <svg class="vs-icon vs-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div id="tools-menu-panel" class="vs-menu-panel vs-menu-right" role="menu" aria-label="Studio tools" hidden>
+          <div class="vs-menu-section">
+            <div class="vs-menu-heading">Audio &amp; Voice</div>
+            <button id="voices-btn" class="vs-menu-item" type="button" role="menuitem">
+              <svg class="vs-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+              <span class="vs-menu-text">
+                <span class="vs-menu-title">Voice Clone &amp; Pronunciation</span>
+                <span class="vs-menu-sub">Local GPU voice lab</span>
+              </span>
+              <span id="gpu-pill" class="pill vs-menu-meta">Checking GPU…</span>
+            </button>
+          </div>
+          <hr class="vs-menu-sep" />
+          <div class="vs-menu-section">
+            <div class="vs-menu-heading">Experimental GPU / Cloud</div>
+            <button id="veo-btn" class="vs-menu-item" type="button" role="menuitem">
+              <svg class="vs-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg>
+              <span class="vs-menu-text">
+                <span class="vs-menu-title">Veo 3.1 / Omni (Experimental)</span>
+                <span class="vs-menu-sub">Manual cloud video experiments only</span>
+              </span>
+              <span class="pill vs-menu-meta">Exp</span>
+            </button>
+            <button id="colab-btn" class="vs-menu-item" type="button" role="menuitem">
+              <svg class="vs-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg>
+              <span class="vs-menu-text">
+                <span class="vs-menu-title">Colab GPU Burst (Experimental)</span>
+                <span class="vs-menu-sub">Manual remote L4 / A100 / H100</span>
+              </span>
+              <span class="pill vs-menu-meta">Exp</span>
+            </button>
+            <button id="burner-btn" class="vs-menu-item" type="button" role="menuitem">
+              <svg class="vs-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>
+              <span class="vs-menu-text">
+                <span class="vs-menu-title">Token Burner</span>
+                <span class="vs-menu-sub">Quota-paced auto polishing</span>
+              </span>
+              <span id="burner-status-badge" class="pill vs-menu-meta">Off</span>
+            </button>
+          </div>
+          <hr class="vs-menu-sep" />
+          <div class="vs-menu-section">
+            <div class="vs-menu-heading">Publish &amp; Track</div>
+            <button id="youtube-btn" class="vs-menu-item" type="button" role="menuitem">
+              <svg class="vs-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 8-6 4 6 4V8Z"/><rect width="14" height="12" x="2" y="6" rx="2" ry="2"/></svg>
+              <span class="vs-menu-text">
+                <span class="vs-menu-title">YouTube Publishing</span>
+                <span class="vs-menu-sub">Channels, OAuth &amp; upload</span>
+              </span>
+            </button>
+            <button id="workbench-btn" class="vs-menu-item" type="button" role="menuitem">
+              <svg class="vs-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/></svg>
+              <span class="vs-menu-text">
+                <span class="vs-menu-title">Waymark Workbench</span>
+                <span class="vs-menu-sub">Open project tracker sheet</span>
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="vs-menu vs-split-btn" data-menu-kind="action">
+        <button id="new-project-btn" class="btn btn-accent pc-btn vs-split-main" type="button">
+          <svg class="vs-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+          <span>New Video</span>
+        </button>
+        <button id="new-menu-btn" class="btn btn-accent pc-btn vs-split-caret vs-menu-trigger" type="button" aria-label="More creation options" aria-haspopup="menu" aria-expanded="false" aria-controls="new-menu-panel">
+          <svg class="vs-icon vs-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div id="new-menu-panel" class="vs-menu-panel vs-menu-right" role="menu" aria-label="Create video options" hidden>
+          <div class="vs-menu-section">
+            <button class="vs-menu-item" type="button" role="menuitem" data-trigger-click="new-project-btn">
+              <svg class="vs-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854z"/></svg>
+              <span class="vs-menu-text">
+                <span class="vs-menu-title">From Ramble / Notes</span>
+                <span class="vs-menu-sub">Draft a script from rough thoughts</span>
+              </span>
+            </button>
+            <button id="daily-btn" class="vs-menu-item" type="button" role="menuitem">
+              <svg class="vs-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="10" x="3" y="11" rx="2"/><circle cx="12" cy="5" r="2"/><path d="M12 7v4"/><line x1="8" x2="8" y1="16" y2="16"/><line x1="16" x2="16" y1="16" y2="16"/></svg>
+              <span class="vs-menu-text">
+                <span class="vs-menu-title">Daily Slop Pipeline</span>
+                <span class="vs-menu-sub">Auto-research &amp; schedule daily Shorts</span>
+              </span>
+            </button>
+            <button id="github-btn" class="vs-menu-item" type="button" role="menuitem">
+              <svg class="vs-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>
+              <span class="vs-menu-text">
+                <span class="vs-menu-title">From GitHub Repo</span>
+                <span class="vs-menu-sub">Explainer, changelog, or tool coach</span>
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   </header>
 
-  <main class="workspace">
+  <main id="auto-workspace" class="workspace">
     <section class="stage-pane">
       <div class="stage-toolbar">
-        <div class="tab-group" role="tablist" aria-label="Stage view">
-          <button id="tab-player" class="tab-btn active" type="button" data-tab="player">Watch Video</button>
-          <button id="tab-pipeline" class="tab-btn" type="button" data-tab="pipeline">📡 Pipeline</button>
-          <button id="tab-contact" class="tab-btn" type="button" data-tab="contact">Contact Sheet</button>
-          <button id="tab-thumb" class="tab-btn" type="button" data-tab="thumb">Thumbnail</button>
-          <button id="tab-audit" class="tab-btn" type="button" data-tab="audit">Consistency Audit</button>
-          <button id="tab-graph" class="tab-btn" type="button" data-tab="graph">Story Graph</button>
-          <button id="tab-storyboard" class="tab-btn" type="button" data-tab="storyboard">Storyboard JSON</button>
+        <div id="auto-stage-tabs" class="tab-group vs-glider-track" role="tablist" aria-label="Stage view">
+          <span class="pc-glider" aria-hidden="true"></span>
+          <button id="tab-player" class="tab-btn active" type="button" role="tab" aria-selected="true" data-tab="player">Watch</button>
+          <button id="tab-pipeline" class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="pipeline">Pipeline</button>
+          <button id="tab-audit" class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="audit">Audit</button>
+          <button id="tab-graph" class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="graph">Story Graph</button>
+          <div class="vs-menu vs-tab-menu" data-menu-kind="action">
+            <button id="inspect-menu-btn" class="tab-btn vs-menu-trigger" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="inspect-menu-panel">
+              <span id="inspect-menu-label">Inspect</span>
+              <svg class="vs-icon vs-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div id="inspect-menu-panel" class="vs-menu-panel" role="menu" aria-label="Inspection views" hidden>
+              <div class="vs-menu-section">
+                <button id="tab-contact" class="vs-menu-item tab-btn-menu" type="button" role="menuitem" data-tab="contact" data-inspect-label="Contact Sheet">
+                  <svg class="vs-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg>
+                  <span class="vs-menu-text">
+                    <span class="vs-menu-title">Contact Sheet</span>
+                    <span class="vs-menu-sub">Grid preview across all scenes</span>
+                  </span>
+                </button>
+                <button id="tab-thumb" class="vs-menu-item tab-btn-menu" type="button" role="menuitem" data-tab="thumb" data-inspect-label="Thumbnail">
+                  <svg class="vs-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+                  <span class="vs-menu-text">
+                    <span class="vs-menu-title">Thumbnail</span>
+                    <span class="vs-menu-sub">Generated YouTube cover</span>
+                  </span>
+                </button>
+                <button id="tab-storyboard" class="vs-menu-item tab-btn-menu" type="button" role="menuitem" data-tab="storyboard" data-inspect-label="Storyboard JSON">
+                  <svg class="vs-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+                  <span class="vs-menu-text">
+                    <span class="vs-menu-title">Storyboard JSON</span>
+                    <span class="vs-menu-sub">Direct source editor</span>
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
         <div class="stage-actions">
-          <label class="inline-label" for="rev-select">Revision</label>
+          <label class="inline-label sr-only" for="rev-select">Revision</label>
           <select id="rev-select" class="compact-select" aria-label="Build revision"></select>
-          <button id="build-draft-btn" class="btn" type="button">⚡ Build Draft</button>
-          <button id="build-final-btn" class="btn btn-sky" type="button">🎬 Build Final 1080p</button>
+          <div class="vs-menu vs-split-btn" data-menu-kind="action">
+            <button id="build-final-btn" class="btn btn-sky pc-btn vs-split-main" type="button">
+              <svg class="vs-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M7 3v18"/><path d="M3 7.5h4"/><path d="M3 12h18"/><path d="M3 16.5h4"/><path d="M17 3v18"/><path d="M17 7.5h4"/><path d="M17 16.5h4"/></svg>
+              <span>Build 1080p</span>
+            </button>
+            <button id="build-menu-btn" class="btn btn-sky pc-btn vs-split-caret vs-menu-trigger" type="button" aria-label="More build and edit options" aria-haspopup="menu" aria-expanded="false" aria-controls="build-menu-panel">
+              <svg class="vs-icon vs-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div id="build-menu-panel" class="vs-menu-panel vs-menu-right" role="menu" aria-label="Build and edit options" hidden>
+              <div class="vs-menu-section">
+                <button id="build-draft-btn" class="vs-menu-item" type="button" role="menuitem">
+                  <svg class="vs-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg>
+                  <span class="vs-menu-text">
+                    <span class="vs-menu-title">Build Fast Draft</span>
+                    <span class="vs-menu-sub">Quick preview render</span>
+                  </span>
+                </button>
+                <button id="edit-animation-btn" class="vs-menu-item" type="button" role="menuitem">
+                  <svg class="vs-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>
+                  <span class="vs-menu-text">
+                    <span class="vs-menu-title">Edit in Manual Studio</span>
+                    <span class="vs-menu-sub">Jump to current scene &amp; time</span>
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
       <div id="build-progress" class="progress-bar" hidden>
-        <div id="build-progress-fill" class="progress-fill"></div>
+        <div id="build-progress-fill" class="progress-fill pc-shimmer"></div>
         <span id="build-progress-text" class="progress-text">Rendering…</span>
       </div>
 
@@ -95,41 +252,23 @@
               <input id="pipeline-autorefresh" type="checkbox" checked />
               <span>Auto-refresh (5s)</span>
             </label>
-            <button id="pipeline-refresh-btn" class="btn" type="button">↻ Refresh</button>
-            <button id="pipeline-run-daily-btn" class="btn btn-accent" type="button">▶ Run Daily Now</button>
+            <button id="pipeline-refresh-btn" class="btn btn-ghost pc-btn" type="button">Refresh</button>
+            <button id="pipeline-run-daily-btn" class="btn btn-accent pc-btn" type="button">Run Daily Now</button>
           </div>
         </div>
 
-        <div class="pipeline-grid">
-          <section id="pipe-omni-card" class="pipeline-card">
+        <div class="pipeline-grid pipeline-grid-primary">
+          <section id="pipe-2d-card" class="pipeline-card pipeline-card-primary">
             <div class="pipeline-card-head">
-              <h3>Gemini Omni 1.2 Flash</h3>
-              <span id="pipe-omni-pill" class="pill">checking…</span>
+              <h3>2D Animation &amp; Blink Library</h3>
+              <span id="pipe-2d-pill" class="pill pill-ok">Primary</span>
             </div>
             <div class="pipeline-metric-row">
-              <span>Monthly Budget</span>
-              <strong id="pipe-omni-budget-text">—</strong>
+              <span>Shared Cel &amp; Rig Assets</span>
+              <strong id="pipe-2d-assets-text">—</strong>
             </div>
-            <progress id="pipe-omni-budget-bar" class="pipeline-meter meter-omni" max="100" value="0"></progress>
-            <p id="pipe-omni-detail" class="muted-label pipeline-detail">Cloud 9:16 video engine (11:30 AM EST slot)</p>
-          </section>
-
-          <section id="pipe-gpu-card" class="pipeline-card">
-            <div class="pipeline-card-head">
-              <h3>Local GPU Worker GPU</h3>
-              <span id="pipe-gpu-pill" class="pill">checking…</span>
-            </div>
-            <div class="pipeline-metric-row">
-              <span id="pipe-gpu-temps">GPU —°C · CPU —°C · —W</span>
-              <strong id="pipe-gpu-vram-text">— / — MB</strong>
-            </div>
-            <progress id="pipe-gpu-vram-bar" class="pipeline-meter meter-gpu" max="100" value="0"></progress>
-            <div class="pipeline-metric-row pipeline-sub-row">
-              <span id="pipe-gpu-job-label">Idle</span>
-              <strong id="pipe-gpu-job-pct">0%</strong>
-            </div>
-            <progress id="pipe-gpu-job-bar" class="pipeline-meter meter-job" max="100" value="0"></progress>
-            <p id="pipe-gpu-detail" class="muted-label pipeline-detail">Local LTX-Video I2V + RealESRGAN x2 (5:30 PM EST slot)</p>
+            <dl id="pipe-2d-list" class="pipeline-kv"></dl>
+            <p id="pipe-2d-detail" class="muted-label pipeline-detail">Fast 2–4 min local 2D renders · $0 cloud · 0 GPU thermal wait</p>
           </section>
 
           <section id="pipe-cadence-card" class="pipeline-card">
@@ -140,6 +279,50 @@
             <dl id="pipe-cadence-list" class="pipeline-kv"></dl>
           </section>
         </div>
+
+        <details class="vs-disclosure pipeline-experimental-wrap">
+          <summary>Experimental GPU / Cloud Engines (Disabled for Daily Runs)</summary>
+          <div class="pipeline-grid pipeline-grid-exp">
+            <section id="pipe-omni-card" class="pipeline-card pipeline-card-exp">
+              <div class="pipeline-card-head">
+                <h3>Gemini Omni 1.2 Flash</h3>
+                <span id="pipe-omni-pill" class="pill">experimental</span>
+              </div>
+              <div class="pipeline-metric-row">
+                <span>Monthly Budget</span>
+                <strong id="pipe-omni-budget-text">—</strong>
+              </div>
+              <progress id="pipe-omni-budget-bar" class="pipeline-meter meter-omni" max="100" value="0"></progress>
+              <p id="pipe-omni-detail" class="muted-label pipeline-detail">Experimental cloud video (off for daily runs)</p>
+            </section>
+
+            <section id="pipe-gpu-card" class="pipeline-card pipeline-card-exp">
+              <div class="pipeline-card-head">
+                <h3>Local GPU Worker (GTX 1070)</h3>
+                <span id="pipe-gpu-pill" class="pill">experimental</span>
+              </div>
+              <div id="pipe-gpu-project-box" class="pipe-gpu-project" hidden>
+                <div class="pipe-gpu-project-info">
+                  <span class="pipe-gpu-project-kicker">Rendering now</span>
+                  <strong id="pipe-gpu-project-title" class="pipe-gpu-project-title">—</strong>
+                  <span id="pipe-gpu-project-meta" class="pipe-gpu-project-meta">—</span>
+                </div>
+                <button id="pipe-gpu-open-btn" class="btn btn-sm btn-sky pc-btn" type="button" data-pipe-open="">Open</button>
+              </div>
+              <div class="pipeline-metric-row">
+                <span id="pipe-gpu-temps">GPU —°C · CPU —°C · —W</span>
+                <strong id="pipe-gpu-vram-text">— / — MB</strong>
+              </div>
+              <progress id="pipe-gpu-vram-bar" class="pipeline-meter meter-gpu" max="100" value="0"></progress>
+              <div class="pipeline-metric-row pipeline-sub-row">
+                <span id="pipe-gpu-job-label">Idle</span>
+                <strong id="pipe-gpu-job-pct">0%</strong>
+              </div>
+              <progress id="pipe-gpu-job-bar" class="pipeline-meter meter-job" max="100" value="0"></progress>
+              <p id="pipe-gpu-detail" class="muted-label pipeline-detail">Experimental local I2V (off for daily runs)</p>
+            </section>
+          </div>
+        </details>
 
         <div class="pipeline-two-col">
           <section class="pipeline-card">
@@ -226,8 +409,8 @@
               <span id="qa-metrics-summary" class="muted-label">Run Random QA to spot-check frames, motion, audio &amp; sync across the finished video.</span>
             </div>
             <div class="qa-actions">
-              <button id="run-qa-btn" class="btn btn-accent" type="button">🎲 Run Random QA</button>
-              <button id="run-qa-agent-btn" class="btn btn-sky" type="button">🕵️ Deep AI QA Agent</button>
+              <button id="run-qa-btn" class="btn btn-accent pc-btn" type="button">Run Random QA</button>
+              <button id="run-qa-agent-btn" class="btn btn-sky pc-btn" type="button">Deep AI QA Agent</button>
             </div>
           </div>
           <div id="qa-findings-list" class="audit-list"></div>
@@ -242,8 +425,8 @@
             <span id="graph-stats-label" class="muted-label">Select a project to inspect how spoken cues, characters, actions, props, and SFX interrelate.</span>
           </div>
           <div class="graph-toolbar-right">
-            <button id="graph-rebuild-btn" class="btn" type="button">↻ Auto-Refresh Graph</button>
-            <button id="graph-save-btn" class="btn btn-sky" type="button">Save Story Graph</button>
+            <button id="graph-rebuild-btn" class="btn btn-ghost pc-btn" type="button">Refresh Graph</button>
+            <button id="graph-save-btn" class="btn btn-sky pc-btn" type="button">Save Graph</button>
           </div>
         </div>
 
@@ -289,7 +472,7 @@
       <section class="panel-card">
         <div class="panel-head">
           <h2>Watch Feedback Queue</h2>
-          <button id="apply-feedback-btn" class="btn btn-accent" type="button">✨ Apply Feedback (AGY)</button>
+          <button id="apply-feedback-btn" class="btn btn-accent pc-btn" type="button">Apply Feedback (AGY)</button>
         </div>
         <div id="feedback-list" class="scroll-list"></div>
         <div id="agy-log-wrap" class="agy-log-wrap" hidden>
@@ -310,14 +493,589 @@
     </aside>
   </main>
 
+  <section id="manual-workspace" class="manual-workspace" aria-label="Manual Studio workspace" hidden>
+    <div id="manual-subtabs" class="manual-subtabs vs-glider-track" role="tablist" aria-label="Manual Studio workspaces">
+      <span class="pc-glider" aria-hidden="true"></span>
+      <button id="manual-tab-animate" class="tab-btn active" type="button" role="tab" aria-selected="true">Animate &amp; Fine-Tune</button>
+      <button id="manual-tab-compose" class="tab-btn" type="button" role="tab" aria-selected="false">Scene Composer</button>
+      <button id="manual-tab-tools" class="tab-btn" type="button" role="tab" aria-selected="false">Rig &amp; Stage Slicer</button>
+    </div>
+
+    <div id="manual-pane-animate" class="manual-pane">
+      <div class="manual-toolbar">
+        <div class="manual-toolbar-group manual-transport-group">
+          <label class="inline-label sr-only" for="manual-scene-select">Scene</label>
+          <select id="manual-scene-select" class="compact-select" aria-label="Select scene to edit"></select>
+          <button id="manual-play-btn" class="btn btn-accent pc-btn" type="button">Play</button>
+          <button id="manual-prev-frame-btn" class="btn btn-ghost btn-icon pc-btn" type="button" aria-label="Previous frame">⟨</button>
+          <button id="manual-next-frame-btn" class="btn btn-ghost btn-icon pc-btn" type="button" aria-label="Next frame">⟩</button>
+          <label class="sr-only" for="manual-scrubber">Scene timeline scrubber</label>
+          <input id="manual-scrubber" class="manual-scrubber" type="range" min="0" max="5" step="0.033" value="0" />
+          <span id="manual-time-readout" class="time-pill">0.00s / 5.00s</span>
+          <button id="manual-audio-mute-btn" class="btn btn-ghost pc-btn" type="button">Audio</button>
+          <audio id="manual-scene-audio" preload="auto" hidden></audio>
+        </div>
+        <div class="manual-toolbar-group manual-actions-group">
+          <div class="vs-menu" data-menu-kind="popover">
+            <button id="manual-view-menu-btn" class="btn btn-ghost pc-btn vs-menu-trigger" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="manual-view-panel">
+              <svg class="vs-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+              <span>View</span>
+              <span id="manual-view-badge" class="vs-count-badge">1</span>
+              <svg class="vs-icon vs-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div id="manual-view-panel" class="vs-menu-panel vs-menu-right vs-popover-panel" aria-label="Viewport overlays and compare settings" hidden>
+              <div class="vs-menu-section">
+                <div class="vs-menu-heading">Canvas Overlays</div>
+                <div class="vs-popover-checks">
+                  <label class="inline-check" for="manual-ov-bounds">
+                    <input id="manual-ov-bounds" type="checkbox" checked />
+                    <span>Bounds</span>
+                  </label>
+                  <label class="inline-check" for="manual-ov-bones">
+                    <input id="manual-ov-bones" type="checkbox" />
+                    <span>Bones</span>
+                  </label>
+                  <label class="inline-check" for="manual-ov-floor">
+                    <input id="manual-ov-floor" type="checkbox" />
+                    <span>Floor</span>
+                  </label>
+                  <label class="inline-check" for="manual-ov-safe">
+                    <input id="manual-ov-safe" type="checkbox" />
+                    <span>Safe Zones</span>
+                  </label>
+                </div>
+              </div>
+              <hr class="vs-menu-sep" />
+              <div class="vs-menu-section vs-popover-fields">
+                <div class="vs-menu-heading">Playback &amp; Compare</div>
+                <div class="manual-field">
+                  <label for="manual-playback-rate">Speed</label>
+                  <select id="manual-playback-rate" class="compact-select" aria-label="Playback speed">
+                    <option value="0.25">0.25×</option>
+                    <option value="0.5">0.5×</option>
+                    <option value="1" selected>1.0×</option>
+                  </select>
+                </div>
+                <div class="manual-field">
+                  <label for="manual-compare-mode">Compare</label>
+                  <select id="manual-compare-mode" class="compact-select" aria-label="Reference comparison view mode">
+                    <option value="off" selected>Off</option>
+                    <option value="side-by-side">Side-by-Side</option>
+                    <option value="onion">Onion Overlay</option>
+                  </select>
+                </div>
+                <button id="manual-ab-toggle-btn" class="btn pc-btn" type="button">A/B: Overrides ON</button>
+              </div>
+            </div>
+          </div>
+
+          <button id="manual-save-overrides-btn" class="btn btn-sky pc-btn" type="button">Save</button>
+
+          <div class="vs-menu" data-menu-kind="action">
+            <button id="manual-render-menu-btn" class="btn pc-btn vs-menu-trigger" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="manual-render-panel">
+              <span>Render</span>
+              <svg class="vs-icon vs-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div id="manual-render-panel" class="vs-menu-panel vs-menu-right" role="menu" aria-label="Render and scene actions" hidden>
+              <div class="vs-menu-section">
+                <button id="manual-render-scene-btn" class="vs-menu-item" type="button" role="menuitem">
+                  <svg class="vs-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M7 3v18"/><path d="M17 3v18"/></svg>
+                  <span class="vs-menu-text">
+                    <span class="vs-menu-title">Render Scene Preview</span>
+                    <span class="vs-menu-sub">Only this scene</span>
+                  </span>
+                </button>
+                <button id="manual-render-draft-btn" class="vs-menu-item" type="button" role="menuitem">
+                  <svg class="vs-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg>
+                  <span class="vs-menu-text">
+                    <span class="vs-menu-title">Render Full Draft</span>
+                    <span class="vs-menu-sub">Rebuild entire video</span>
+                  </span>
+                </button>
+              </div>
+              <hr class="vs-menu-sep" />
+              <div class="vs-menu-section">
+                <button id="manual-reset-scene-btn" class="vs-menu-item is-danger" type="button" role="menuitem">
+                  <svg class="vs-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+                  <span class="vs-menu-text">
+                    <span class="vs-menu-title">Reset Scene Overrides</span>
+                    <span class="vs-menu-sub">Revert manual edits</span>
+                  </span>
+                </button>
+                <button id="manual-back-auto-btn" class="vs-menu-item" type="button" role="menuitem">
+                  <svg class="vs-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>
+                  <span class="vs-menu-text">
+                    <span class="vs-menu-title">Back to Studio</span>
+                    <span class="vs-menu-sub">Return to player &amp; pipeline</span>
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="manual-body">
+        <div class="manual-stage-pane">
+          <div id="manual-compare-stage" class="manual-compare-stage">
+            <div id="manual-ref-pane" class="manual-ref-pane" hidden>
+              <div class="manual-ref-viewport">
+                <video id="manual-ref-video" class="manual-ref-video" muted playsinline preload="auto"></video>
+                <svg id="manual-ref-overlay" class="manual-ref-overlay" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
+                <div id="manual-ref-empty" class="empty-stage">
+                  <p class="empty-title">No Reference Clip</p>
+                  <p class="empty-sub">Search, upload, or paste a short side-view clip in Reference &amp; Auto-Fit.</p>
+                </div>
+              </div>
+              <div class="manual-ref-toolbar">
+                <button id="manual-ref-flip-btn" class="btn" type="button">Flip ↔</button>
+                <button id="manual-ref-tracker-btn" class="btn active" type="button">Tracker</button>
+                <button id="manual-ref-crop-btn" class="btn" type="button">Crop ROI</button>
+                <button id="manual-ref-phase-dec" class="btn" type="button" aria-label="Nudge reference phase back">−0.05s</button>
+                <span id="manual-ref-phase-pill" class="pill">Phase: +0.00s</span>
+                <button id="manual-ref-phase-inc" class="btn" type="button" aria-label="Nudge reference phase forward">+0.05s</button>
+                <div id="manual-onion-wrap" class="manual-onion-wrap" hidden>
+                  <label for="manual-onion-opacity" class="inline-label">Onion</label>
+                  <input id="manual-onion-opacity" type="range" min="0.05" max="0.65" step="0.05" value="0.35" />
+                </div>
+              </div>
+            </div>
+            <div id="manual-preview-frame-wrap" class="manual-preview-frame-wrap">
+              <iframe
+                id="manual-stage-iframe"
+                class="manual-stage-iframe"
+                title="Live StageKit Preview"
+                sandbox="allow-scripts allow-same-origin"
+              ></iframe>
+              <div id="manual-empty-state" class="empty-stage">
+                <p class="empty-title">Select a project &amp; scene to inspect</p>
+                <p class="empty-sub">Click or drag any character directly on the live StageKit canvas to edit timing, squash, gait, bones, and expressions non-destructively.</p>
+              </div>
+            </div>
+          </div>
+          <div id="manual-curve-panel" class="panel-card manual-curve-panel" hidden>
+            <div class="panel-head">
+              <h2>Motion Curves (Ref cyan · Rig amber)</h2>
+              <div id="manual-curve-channels" class="manual-toolbar-group">
+                <button type="button" class="manual-actor-chip active" data-curve-ch="bobNorm">Bob</button>
+                <button type="button" class="manual-actor-chip" data-curve-ch="squashIndex">Squash</button>
+                <button type="button" class="manual-actor-chip" data-curve-ch="pitchDeg">Pitch</button>
+                <button type="button" class="manual-actor-chip" data-curve-ch="lowerSwing">Stride</button>
+              </div>
+            </div>
+            <canvas id="manual-curve-canvas" class="manual-curve-canvas" width="760" height="140"></canvas>
+          </div>
+          <div class="manual-telemetry-bar">
+            <span id="manual-shot-pill" class="pill">Shot: —</span>
+            <span id="manual-cadence-pill" class="pill">Cadence: —</span>
+            <span id="manual-actors-count-pill" class="pill">Actors: 0</span>
+            <span id="manual-selected-actor-pill" class="pill">Selected: None</span>
+            <span id="manual-audio-pill" class="pill">Audio: —</span>
+          </div>
+          <div id="manual-scene-video-wrap" class="panel-card" hidden>
+            <div class="panel-head">
+              <h2>Rendered Scene Preview</h2>
+              <button id="manual-close-scene-video-btn" class="btn" type="button">Close</button>
+            </div>
+            <video id="manual-scene-video" class="manual-scene-video" controls></video>
+          </div>
+          <div id="manual-timeline-panel" class="panel-card manual-timeline-panel">
+            <div class="panel-head">
+              <h2>Keyframes, Hit-Stops &amp; Camera Cuts</h2>
+              <div class="manual-toolbar-group">
+                <button id="manual-add-keyframe-btn" class="btn" type="button">+ Keyframe Here</button>
+                <button id="manual-add-hitstop-btn" class="btn" type="button">+ Hit-Stop Here</button>
+                <button id="manual-add-shot-btn" class="btn" type="button">+ Camera Cut Here</button>
+              </div>
+            </div>
+            <div id="manual-timeline-chips" class="manual-timeline-chips">
+              <span class="muted-label">No timeline cues added yet. Drag an actor or click a button above.</span>
+            </div>
+          </div>
+        </div>
+
+        <aside class="manual-inspector-pane">
+          <section class="panel-card">
+            <div class="panel-head">
+              <h2>Scene Actors</h2>
+              <span id="manual-dirty-pill" class="pill">Synced</span>
+            </div>
+            <div id="manual-actors-list" class="manual-actors-list"></div>
+          </section>
+
+          <details class="panel-card vs-accordion">
+            <summary class="panel-head vs-accordion-summary">
+              <h2>Scene Cadence &amp; Look</h2>
+              <span class="vs-chevron" aria-hidden="true"></span>
+            </summary>
+            <div class="vs-accordion-body">
+              <div class="manual-control-grid">
+                <div class="manual-field">
+                  <label for="manual-scene-fps">Cadence FPS</label>
+                  <input id="manual-scene-fps" type="number" min="6" max="30" step="1" placeholder="auto" />
+                </div>
+                <div class="manual-field">
+                  <label for="manual-scene-boil">Boil Strength</label>
+                  <input id="manual-scene-boil" type="number" min="0" max="2" step="0.05" placeholder="auto" />
+                </div>
+                <div class="manual-field">
+                  <label for="manual-scene-rim">Paper Rim</label>
+                  <input id="manual-scene-rim" type="number" min="0" max="2" step="0.05" placeholder="auto" />
+                </div>
+                <div class="manual-field">
+                  <label for="manual-scene-sat">Saturation</label>
+                  <input id="manual-scene-sat" type="number" min="0" max="2.5" step="0.05" placeholder="auto" />
+                </div>
+                <div class="manual-field">
+                  <label for="manual-scene-haze">Haze</label>
+                  <input id="manual-scene-haze" type="number" min="0" max="1" step="0.02" placeholder="auto" />
+                </div>
+                <div class="manual-field">
+                  <label for="manual-scene-lift">Lift Blacks</label>
+                  <input id="manual-scene-lift" type="number" min="0" max="0.5" step="0.01" placeholder="auto" />
+                </div>
+              </div>
+            </div>
+          </details>
+
+          <section id="manual-actor-controls" class="panel-card">
+            <div class="panel-head">
+              <h2 id="manual-actor-title">Actor Controls</h2>
+              <span id="manual-actor-family" class="pill">—</span>
+            </div>
+            <div class="manual-control-grid">
+              <div class="manual-field">
+                <label for="manual-actor-timescale">Time Scale</label>
+                <input id="manual-actor-timescale" type="number" min="0.25" max="3" step="0.05" placeholder="1.0" />
+              </div>
+              <div class="manual-field">
+                <label for="manual-actor-squash">Max Squash</label>
+                <input id="manual-actor-squash" type="number" min="0.02" max="0.35" step="0.01" placeholder="auto" />
+              </div>
+              <div class="manual-field">
+                <label for="manual-actor-scalex">Body Scale X</label>
+                <input id="manual-actor-scalex" type="number" min="0.75" max="1.3" step="0.02" placeholder="1.0" />
+              </div>
+              <div class="manual-field">
+                <label for="manual-actor-scaley">Body Scale Y</label>
+                <input id="manual-actor-scaley" type="number" min="0.75" max="1.3" step="0.02" placeholder="1.0" />
+              </div>
+              <div class="manual-field">
+                <label for="manual-actor-pitch-gain">Pitch Gain</label>
+                <input id="manual-actor-pitch-gain" type="number" min="0" max="2.5" step="0.05" placeholder="1.0" />
+              </div>
+              <div class="manual-field">
+                <label for="manual-actor-pitch-off">Pitch Offset°</label>
+                <input id="manual-actor-pitch-off" type="number" min="-45" max="45" step="1" placeholder="0" />
+              </div>
+              <div class="manual-field">
+                <label for="manual-actor-bob-gain">Bob Gain</label>
+                <input id="manual-actor-bob-gain" type="number" min="0" max="2.5" step="0.05" placeholder="1.0" />
+              </div>
+              <div class="manual-field">
+                <label for="manual-actor-stride">Gait Stride px</label>
+                <input id="manual-actor-stride" type="number" min="20" max="260" step="2" placeholder="auto" />
+              </div>
+              <div class="manual-field">
+                <label for="manual-actor-lift">Gait Lift px</label>
+                <input id="manual-actor-lift" type="number" min="2" max="120" step="1" placeholder="auto" />
+              </div>
+              <div class="manual-field">
+                <label for="manual-actor-duty">Gait Duty</label>
+                <input id="manual-actor-duty" type="number" min="0.35" max="0.82" step="0.01" placeholder="auto" />
+              </div>
+              <div class="manual-field manual-field-wide">
+                <label for="manual-actor-expr">Expression Override</label>
+                <select id="manual-actor-expr">
+                  <option value="">Auto (from scene)</option>
+                  <option value="calm">calm</option>
+                  <option value="curious">curious</option>
+                  <option value="alert">alert</option>
+                  <option value="determined">determined</option>
+                  <option value="angry">angry</option>
+                  <option value="shocked">shocked</option>
+                  <option value="excited">excited</option>
+                  <option value="smug">smug</option>
+                  <option value="warm">warm</option>
+                  <option value="hit">hit</option>
+                </select>
+              </div>
+            </div>
+            <div class="manual-bones-section">
+              <h3>Torso Bone Offsets (°)</h3>
+              <div id="manual-bone-sliders" class="manual-bone-sliders"></div>
+            </div>
+          </section>
+
+          <details id="manual-motion-ref-card" class="panel-card vs-accordion">
+            <summary class="panel-head vs-accordion-summary">
+              <h2>Reference &amp; Auto-Fit</h2>
+              <span class="vs-summary-right">
+                <span id="manual-fit-score-pill" class="pill">Fit: —</span>
+                <span class="vs-chevron" aria-hidden="true"></span>
+              </span>
+            </summary>
+            <div class="vs-accordion-body">
+            <div class="manual-field">
+              <label for="manual-ref-library-select">Saved Reference Library</label>
+              <select id="manual-ref-library-select">
+                <option value="">No saved reference clips yet</option>
+              </select>
+            </div>
+            <span id="manual-ref-active-pill" class="pill">No ref selected</span>
+            <div class="manual-control-grid mt-sm">
+              <div class="manual-field manual-field-wide">
+                <label for="manual-ref-search-input">Search Side-View Clips</label>
+                <div class="manual-inline-row">
+                  <input id="manual-ref-search-input" type="search" placeholder="red fox trot side view" />
+                  <button id="manual-ref-search-btn" class="btn btn-sky" type="button">Search</button>
+                </div>
+              </div>
+              <div id="manual-ref-results" class="manual-ref-results manual-field-wide"></div>
+              <div class="manual-field manual-field-wide">
+                <label for="manual-ref-url-input">Import Clip URL</label>
+                <div class="manual-inline-row">
+                  <input id="manual-ref-url-input" type="url" placeholder="https://.../clip.mp4 or YouTube URL" />
+                  <button id="manual-ref-import-url-btn" class="btn" type="button">Import</button>
+                </div>
+              </div>
+              <div class="manual-field">
+                <label for="manual-ref-trim-start">Trim Start (s)</label>
+                <input id="manual-ref-trim-start" type="number" min="0" max="600" step="0.5" value="0" />
+              </div>
+              <div class="manual-field">
+                <label for="manual-ref-trim-end">Trim End (s)</label>
+                <input id="manual-ref-trim-end" type="number" min="0" max="600" step="0.5" placeholder="auto" />
+              </div>
+              <div class="manual-field manual-field-wide">
+                <label for="manual-ref-upload-input">Upload Local Clip (.mp4/.webm/.gif)</label>
+                <input id="manual-ref-upload-input" type="file" accept="video/*,image/gif" />
+              </div>
+            </div>
+
+            <div class="manual-fit-checks mt-sm">
+              <label class="inline-check" for="manual-fit-g-timing">
+                <input id="manual-fit-g-timing" type="checkbox" checked />
+                <span>Timing</span>
+              </label>
+              <label class="inline-check" for="manual-fit-g-bounce">
+                <input id="manual-fit-g-bounce" type="checkbox" checked />
+                <span>Bounce/Squash</span>
+              </label>
+              <label class="inline-check" for="manual-fit-g-pitch">
+                <input id="manual-fit-g-pitch" type="checkbox" checked />
+                <span>Spine/Pitch</span>
+              </label>
+              <label class="inline-check" for="manual-fit-g-gait">
+                <input id="manual-fit-g-gait" type="checkbox" checked />
+                <span>Gait/Flap</span>
+              </label>
+              <label class="inline-check" for="manual-fit-g-cadence">
+                <input id="manual-fit-g-cadence" type="checkbox" />
+                <span>Cadence FPS</span>
+              </label>
+            </div>
+
+            <div class="manual-inline-row mt-sm">
+              <label for="manual-fit-budget" class="inline-label">Budget</label>
+              <select id="manual-fit-budget" class="compact-select">
+                <option value="30">Quick (30)</option>
+                <option value="60" selected>Standard (60)</option>
+                <option value="120">Deep (120)</option>
+              </select>
+              <button id="manual-fit-run-btn" class="btn btn-accent" type="button">Auto-Fit</button>
+              <button id="manual-fit-cancel-btn" class="btn" type="button" hidden>Cancel</button>
+            </div>
+
+            <p id="manual-fit-status" class="muted-label mt-sm">Pick a reference clip and click Auto-Fit.</p>
+            <div id="manual-fit-subscores" class="manual-fit-scores"></div>
+            <div id="manual-fit-hints" class="manual-fit-hints"></div>
+
+            <div class="manual-toolbar-group mt-sm">
+              <button id="manual-abc-baseline" class="manual-actor-chip" type="button">Baseline</button>
+              <button id="manual-abc-proposal" class="manual-actor-chip" type="button">Auto-Fit</button>
+              <button id="manual-abc-tweaks" class="manual-actor-chip active" type="button">My Tweaks</button>
+            </div>
+
+            <div class="manual-toolbar-group mt-sm">
+              <button id="manual-fit-approve-btn" class="btn btn-sky pc-btn" type="button" disabled>Approve &amp; Apply Fit</button>
+              <button id="manual-fit-discard-btn" class="btn btn-ghost pc-btn" type="button" disabled>Discard</button>
+              <button id="manual-fit-export-btn" class="btn pc-btn" type="button" disabled>Export Side-by-Side MP4</button>
+            </div>
+            </div>
+          </details>
+        </aside>
+      </div>
+    </div>
+
+    <div id="manual-pane-compose" class="manual-pane" hidden>
+      <div class="manual-compose-grid">
+        <section class="panel-card">
+          <div class="panel-head">
+            <h2>Blink the End Art &amp; Animation Library</h2>
+            <div class="manual-toolbar-group">
+              <button id="blink-sync-lab-btn" class="btn btn-accent" type="button">Load Full Blink Animations</button>
+              <button id="blink-refresh-btn" class="btn" type="button">↻ Refresh</button>
+            </div>
+          </div>
+          <div id="blink-cat-pills" class="blink-cat-pills">
+            <button type="button" class="manual-actor-chip active" data-blink-cat="rigs">2.5D Rigs</button>
+            <button type="button" class="manual-actor-chip" data-blink-cat="animatedSprites">Sprites</button>
+            <button type="button" class="manual-actor-chip" data-blink-cat="backdrops">Backdrops</button>
+            <button type="button" class="manual-actor-chip" data-blink-cat="biomes">Biomes</button>
+            <button type="button" class="manual-actor-chip" data-blink-cat="props">Props</button>
+            <button type="button" class="manual-actor-chip" data-blink-cat="weapons">Weapons</button>
+            <button type="button" class="manual-actor-chip" data-blink-cat="music">Music</button>
+          </div>
+          <div class="manual-field mt-sm">
+            <label for="blink-search-input">Filter Blink Assets</label>
+            <input id="blink-search-input" type="search" placeholder="Search Arthur, Steward, Moth, Courtyard..." />
+          </div>
+          <div id="blink-assets-grid" class="blink-assets-grid"></div>
+        </section>
+
+        <section class="panel-card">
+          <div class="panel-head">
+            <h2>Scene Composer</h2>
+            <span id="composer-status-pill" class="pill">Ready</span>
+          </div>
+          <div class="composer-preset-row">
+            <div class="manual-field composer-grow">
+              <label for="composer-preset-select">Starter Preset</label>
+              <select id="composer-preset-select"></select>
+            </div>
+            <button id="composer-load-preset-btn" class="btn btn-sky" type="button">Load Preset</button>
+          </div>
+          <div class="manual-control-grid mt-sm">
+            <div class="manual-field">
+              <label for="composer-scene-id">Scene ID</label>
+              <input id="composer-scene-id" type="text" placeholder="courtyard-showdown" />
+            </div>
+            <div class="manual-field">
+              <label for="composer-duration">Duration (sec)</label>
+              <input id="composer-duration" type="number" min="1" max="120" step="0.5" value="7" />
+            </div>
+            <div class="manual-field manual-field-wide">
+              <label for="composer-scene-title">Scene Title</label>
+              <input id="composer-scene-title" type="text" placeholder="Boston Courtyard Showdown" />
+            </div>
+            <div class="manual-field manual-field-wide">
+              <label for="composer-narration">Narration</label>
+              <textarea id="composer-narration" rows="2" placeholder="Optional narration line for voice sync..."></textarea>
+            </div>
+            <div class="manual-field manual-field-wide">
+              <label for="composer-backdrop-select">Backdrop / Scene Map</label>
+              <select id="composer-backdrop-select">
+                <option value="">Gradient Background (default)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="composer-section-head">
+            <h3>Cast (Rigs &amp; Blink Sprites)</h3>
+            <div class="manual-toolbar-group">
+              <label class="sr-only" for="composer-add-rig-select">Project rig to add</label>
+              <select id="composer-add-rig-select" class="compact-select"></select>
+              <button id="composer-add-rig-btn" class="btn" type="button">+ Add Rig</button>
+            </div>
+          </div>
+          <div id="composer-cast-list" class="composer-item-list"></div>
+
+          <div class="composer-section-head">
+            <h3>World Props</h3>
+          </div>
+          <div id="composer-props-list" class="composer-item-list"></div>
+
+          <div class="composer-foot">
+            <button id="composer-compile-btn" class="btn btn-accent pc-btn" type="button">Compile &amp; Open Preview</button>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <div id="manual-pane-tools" class="manual-pane" hidden>
+      <div class="manual-compose-grid">
+        <section class="panel-card">
+          <div class="panel-head">
+            <h2>Rig Workbench</h2>
+            <button id="tools-refresh-rigs-btn" class="btn" type="button">↻ Refresh</button>
+          </div>
+          <div id="tools-rigs-list" class="composer-item-list"></div>
+          <div class="manual-field mt-sm">
+            <label for="tools-rig-json">Selected Rig Manifest JSON</label>
+            <textarea id="tools-rig-json" class="json-editor tools-json-box" placeholder="Select a rig above to inspect or edit sockets/bones/zOrder."></textarea>
+          </div>
+          <div class="composer-foot">
+            <button id="tools-save-rig-btn" class="btn btn-sky" type="button">Save Rig Manifest</button>
+          </div>
+          <div class="tools-divider">
+            <h3>Slice 2×2 #00FF00 Anatomy Sheet</h3>
+            <div class="manual-control-grid">
+              <div class="manual-field manual-field-wide">
+                <label for="tools-slice-rig-input">Sheet Image Path (inside project assets/)</label>
+                <input id="tools-slice-rig-input" type="text" placeholder="raw/hero-sheet.png" />
+              </div>
+              <div class="manual-field">
+                <label for="tools-slice-rig-family">Blueprint Family</label>
+                <select id="tools-slice-rig-family"></select>
+              </div>
+              <div class="manual-field">
+                <label for="tools-slice-rig-name">Output Rig Name</label>
+                <input id="tools-slice-rig-name" type="text" placeholder="custom-hero" />
+              </div>
+            </div>
+            <div class="composer-foot">
+              <button id="tools-slice-rig-btn" class="btn btn-accent pc-btn" type="button">Slice Rig</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel-card">
+          <div class="panel-head">
+            <h2>Stage &amp; Scene Map Slicer</h2>
+            <button id="tools-refresh-maps-btn" class="btn" type="button">↻ Refresh</button>
+          </div>
+          <div id="tools-maps-list" class="composer-item-list"></div>
+          <div class="manual-field mt-sm">
+            <label for="tools-map-json">Selected Scene Map JSON</label>
+            <textarea id="tools-map-json" class="json-editor tools-json-box" placeholder="Select a scene map above to edit floor curves, walls, and anchors."></textarea>
+          </div>
+          <div class="composer-foot">
+            <button id="tools-save-map-btn" class="btn btn-sky" type="button">Save Scene Map</button>
+          </div>
+          <div class="tools-divider">
+            <h3>Slice Backdrop into 2.5D Scene Map</h3>
+            <div class="manual-control-grid">
+              <div class="manual-field manual-field-wide">
+                <label for="tools-slice-map-input">Backdrop Path (inside project assets/)</label>
+                <input id="tools-slice-map-input" type="text" placeholder="blink/cutscene-intro.jpg" />
+              </div>
+              <div class="manual-field">
+                <label for="tools-slice-map-biome">Biome Preset</label>
+                <input id="tools-slice-map-biome" type="text" value="boston-courtyard" />
+              </div>
+              <div class="manual-field">
+                <label for="tools-slice-map-name">Output Map Name</label>
+                <input id="tools-slice-map-name" type="text" placeholder="courtyard-stage" />
+              </div>
+            </div>
+            <div class="composer-foot">
+              <button id="tools-slice-map-btn" class="btn btn-accent pc-btn" type="button">Slice Scene Map</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </section>
+
   <div id="toast-banner" class="toast" hidden></div>
 
   <!-- New Project / Ramble Modal -->
   <dialog id="new-modal" class="modal">
     <form id="new-project-form" class="modal-card">
       <div class="modal-head">
-        <h2>New YouTube Video from Ramble</h2>
-        <button id="close-new-modal" class="btn" type="button">Close</button>
+        <h2>New Video from Ramble</h2>
+        <button id="close-new-modal" class="btn btn-ghost btn-icon pc-btn" type="button" aria-label="Close">✕</button>
       </div>
       <div class="form-grid">
         <label for="new-title">Video Title / Topic</label>
@@ -357,8 +1115,8 @@
   <dialog id="voices-modal" class="modal">
     <div class="modal-card modal-wide">
       <div class="modal-head">
-        <h2>Local Voice Cloning &amp; Pronunciation</h2>
-        <button id="close-voices-modal" class="btn" type="button">Close</button>
+        <h2>Voice Clone &amp; Pronunciation</h2>
+        <button id="close-voices-modal" class="btn btn-ghost btn-icon pc-btn" type="button" aria-label="Close">✕</button>
       </div>
       <div class="voice-grid">
         <div class="voice-col">
@@ -460,36 +1218,16 @@
   <dialog id="youtube-modal" class="modal">
     <div class="modal-card">
       <div class="modal-head">
-        <h2>YouTube Auto-Flow &amp; Publishing</h2>
-        <button id="close-youtube-modal" class="btn" type="button">Close</button>
+        <h2>YouTube Publishing</h2>
+        <button id="close-youtube-modal" class="btn btn-ghost btn-icon pc-btn" type="button" aria-label="Close">✕</button>
       </div>
       <div id="yt-status-box" class="yt-box">Checking YouTube connection…</div>
       <div class="form-grid mt-gap">
         <label for="yt-account-select">Active YouTube Channel</label>
         <div class="yt-account-row">
           <select id="yt-account-select"></select>
-          <button id="yt-set-default-btn" class="btn" type="button">Set as Default</button>
+          <button id="yt-set-default-btn" class="btn pc-btn" type="button">Set as Default</button>
         </div>
-      </div>
-      <div id="yt-connect-section" class="form-grid mt-gap">
-        <label for="yt-account-email">Google Email (login hint for new/switching account)</label>
-        <input id="yt-account-email" type="email" placeholder="creator@example.com" />
-        <label for="yt-account-label">Channel Label</label>
-        <input id="yt-account-label" type="text" placeholder="AI Slop of the Day" />
-        <label for="yt-client-id">Google OAuth Client ID (optional — auto-detected from Waymark)</label>
-        <input id="yt-client-id" type="text" placeholder="Auto-detected if blank (xxx.apps.googleusercontent.com)" />
-        <label for="yt-client-secret">Google OAuth Client Secret (optional — auto-detected)</label>
-        <input id="yt-client-secret" type="password" placeholder="Auto-detected if blank" />
-        <button id="yt-connect-btn" class="btn btn-sky" type="button">Connect / Authorize YouTube Account</button>
-      </div>
-      <div id="yt-auth-step" class="yt-auth-step form-grid" hidden>
-        <div class="yt-auth-actions">
-          <a id="yt-auth-link" class="btn btn-accent yt-auth-link" href="#" target="_blank" rel="noopener noreferrer">Open Google Consent Page</a>
-          <button id="yt-copy-auth-btn" class="btn" type="button">Copy Consent URL</button>
-        </div>
-        <label for="yt-callback-url">Authorizing from phone or another device? Paste redirected URL or code</label>
-        <input id="yt-callback-url" type="text" placeholder="http://localhost:3000/auth/callback?code=..." />
-        <button id="yt-exchange-btn" class="btn btn-sky" type="button">Complete Authorization</button>
       </div>
       <div class="form-grid mt-gap">
         <label for="yt-privacy">Upload Privacy Status</label>
@@ -500,18 +1238,48 @@
         </select>
         <label for="yt-tags">Tags (comma-separated)</label>
         <input id="yt-tags" type="text" value="PocketCloud, Homelab, SelfHosted, AI" />
-        <button id="yt-publish-btn" class="btn btn-accent" type="button">Upload Current Revision to YouTube</button>
+        <button id="yt-publish-btn" class="btn btn-accent pc-btn" type="button">Upload Current Revision to YouTube</button>
       </div>
-      <fieldset class="brand-loop-box form-grid mt-gap">
-        <legend>Self-Marketing Closing Loop (End-of-Video GitHub CTA)</legend>
-        <label for="brand-github-handle">GitHub Handle</label>
-        <input id="brand-github-handle" type="text" placeholder="your-github-handle" />
-        <label for="brand-repo-url">Default Repo URL</label>
-        <input id="brand-repo-url" type="url" placeholder="https://github.com/your-handle/your-repo" />
-        <label for="brand-spoken-handle">Spoken TTS Pronunciation</label>
-        <input id="brand-spoken-handle" type="text" placeholder="how your voice clone says your handle" />
-        <button id="brand-save-btn" class="btn btn-sky" type="button">Save Closing-Loop Branding</button>
-      </fieldset>
+      <details class="vs-disclosure mt-gap">
+        <summary>Connect / Switch Account (OAuth)</summary>
+        <div class="vs-disclosure-body">
+          <div id="yt-connect-section" class="form-grid">
+            <label for="yt-account-email">Google Email (login hint for new/switching account)</label>
+            <input id="yt-account-email" type="email" placeholder="creator@example.com" />
+            <label for="yt-account-label">Channel Label</label>
+            <input id="yt-account-label" type="text" placeholder="AI Slop of the Day" />
+            <label for="yt-client-id">Google OAuth Client ID (optional — auto-detected from Waymark)</label>
+            <input id="yt-client-id" type="text" placeholder="Auto-detected if blank (xxx.apps.googleusercontent.com)" />
+            <label for="yt-client-secret">Google OAuth Client Secret (optional — auto-detected)</label>
+            <input id="yt-client-secret" type="password" placeholder="Auto-detected if blank" />
+            <button id="yt-connect-btn" class="btn btn-sky pc-btn" type="button">Connect / Authorize YouTube Account</button>
+          </div>
+          <div id="yt-auth-step" class="yt-auth-step form-grid" hidden>
+            <div class="yt-auth-actions">
+              <a id="yt-auth-link" class="btn btn-accent yt-auth-link pc-btn" href="#" target="_blank" rel="noopener noreferrer">Open Google Consent Page</a>
+              <button id="yt-copy-auth-btn" class="btn pc-btn" type="button">Copy Consent URL</button>
+            </div>
+            <label for="yt-callback-url">Authorizing from phone or another device? Paste redirected URL or code</label>
+            <input id="yt-callback-url" type="text" placeholder="http://localhost:3000/auth/callback?code=..." />
+            <button id="yt-exchange-btn" class="btn btn-sky pc-btn" type="button">Complete Authorization</button>
+          </div>
+        </div>
+      </details>
+      <details class="vs-disclosure mt-gap">
+        <summary>Closing-Loop GitHub Branding</summary>
+        <div class="vs-disclosure-body">
+          <fieldset class="brand-loop-box form-grid">
+            <legend>End-of-Video GitHub CTA</legend>
+            <label for="brand-github-handle">GitHub Handle</label>
+            <input id="brand-github-handle" type="text" placeholder="your-github-handle" />
+            <label for="brand-repo-url">Default Repo URL</label>
+            <input id="brand-repo-url" type="url" placeholder="https://github.com/your-handle/your-repo" />
+            <label for="brand-spoken-handle">Spoken TTS Pronunciation</label>
+            <input id="brand-spoken-handle" type="text" placeholder="how your voice clone says your handle" />
+            <button id="brand-save-btn" class="btn btn-sky pc-btn" type="button">Save Closing-Loop Branding</button>
+          </fieldset>
+        </div>
+      </details>
     </div>
   </dialog>
 
@@ -519,8 +1287,8 @@
   <dialog id="daily-modal" class="modal">
     <div class="modal-card modal-wide">
       <div class="modal-head">
-        <h2>Daily Slop — Internet Research Pipeline</h2>
-        <button id="close-daily-modal" class="btn" type="button">Close</button>
+        <h2>Daily Slop Pipeline</h2>
+        <button id="close-daily-modal" class="btn btn-ghost btn-icon pc-btn" type="button" aria-label="Close">✕</button>
       </div>
       <div class="form-grid">
         <label for="daily-topic">Topic / Interest of the Day</label>
@@ -560,42 +1328,64 @@
           </div>
         </div>
 
-        <label for="daily-short-engine">Shorts Visual Engine</label>
+        <label for="daily-short-engine">Daily Visual Engine (2D Primary)</label>
         <select id="daily-short-engine">
-          <option value="hybrid-local-paper" selected>Local GPU + 2D Paper Craft (Signature Style · $0 Cloud)</option>
-          <option value="local-video">GPU host Local GPU I2V Only (GTX 1070 · $0 Cloud)</option>
-          <option value="layered-2d">2D Paper Craft &amp; Articulated Sprites Only (Fast Local · $0 Cloud)</option>
-          <option value="omni-video">Gemini Omni 1.2 Flash (Cloud Paid · Optional)</option>
+          <option value="cel-2d" selected>HD Cel-2D 512px (Default · Paired Clash + Close-Ups)</option>
+          <option value="layered-2d">2D Paper Craft &amp; Articulated Rigs (Fast Local · $0)</option>
+          <optgroup id="daily-exp-optgroup" label="Experimental (Requires Opt-In Below)">
+            <option value="hybrid-local-paper">Experimental: Local GPU + 2D Hybrid</option>
+            <option value="local-video">Experimental: Local GPU I2V Only (GTX 1070)</option>
+            <option value="omni-video">Experimental: Gemini Omni 1.2 Flash (Cloud Paid)</option>
+          </optgroup>
         </select>
 
         <div class="check-row">
-          <label class="check-item" for="daily-paired-loop">
-            <input id="daily-paired-loop" type="checkbox" />
-            <span>Paired Omni-vs-Local self-improvement duel (only when Shorts engine is Omni)</span>
+          <label class="check-item" for="daily-omni-ref-director">
+            <input id="daily-omni-ref-director" type="checkbox" checked />
+            <span>Use 1-clip Omni Reference Director for camera &amp; interaction timing (budget-capped, auto-falls back free)</span>
           </label>
         </div>
 
-        <label for="daily-challenger-engine">Local Challenger Engine</label>
-        <select id="daily-challenger-engine">
-          <option value="auto" selected>Auto (GPU host Local I2V :8883 when online · Layered 2D fallback)</option>
-          <option value="local-video">GPU host Local I2V (LTX-Video :8883)</option>
-          <option value="layered-2d">Layered 2D Sprites (Fallback)</option>
-        </select>
+        <details class="vs-disclosure">
+          <summary>Experimental GPU / Cloud Overrides (Off by Default)</summary>
+          <div class="vs-disclosure-body form-grid">
+            <div class="check-row">
+              <label class="check-item" for="daily-experimental-engines">
+                <input id="daily-experimental-engines" type="checkbox" />
+                <span>Enable experimental Omni / Local GPU engines in daily runs (off by default)</span>
+              </label>
+            </div>
 
-        <div class="check-row">
-          <label class="check-item" for="daily-publish-challenger">
-            <input id="daily-publish-challenger" type="checkbox" checked />
-            <span>Dual YouTube upload (publish BOTH Omni Gold &amp; Local Challenger for real A/B telemetry)</span>
-          </label>
-        </div>
+            <div class="check-row">
+              <label class="check-item" for="daily-paired-loop">
+                <input id="daily-paired-loop" type="checkbox" />
+                <span>Paired Omni-vs-Local self-improvement duel (experimental Omni only)</span>
+              </label>
+            </div>
 
-        <label for="daily-sources">Extra Subreddits or RSS/Atom URLs (one per line, e.g. r/LocalLLaMA)</label>
-        <textarea id="daily-sources" rows="3" placeholder="r/LocalLLaMA&#10;r/singularity&#10;https://simonwillison.net/atom/everything/"></textarea>
+            <label for="daily-challenger-engine">Local Challenger Engine (Experimental)</label>
+            <select id="daily-challenger-engine">
+              <option value="layered-2d" selected>Layered 2D Sprites</option>
+              <option value="local-video">Experimental: Local I2V (LTX-Video :8883)</option>
+              <option value="auto">Auto</option>
+            </select>
+
+            <div class="check-row">
+              <label class="check-item" for="daily-publish-challenger">
+                <input id="daily-publish-challenger" type="checkbox" />
+                <span>Dual YouTube upload (experimental Omni + Local Challenger A/B)</span>
+              </label>
+            </div>
+
+            <label for="daily-sources">Extra Subreddits or RSS/Atom URLs (one per line, e.g. r/LocalLLaMA)</label>
+            <textarea id="daily-sources" rows="3" placeholder="r/LocalLLaMA&#10;r/singularity&#10;https://simonwillison.net/atom/everything/"></textarea>
+          </div>
+        </details>
 
         <div class="modal-foot">
-          <button id="daily-save-btn" class="btn" type="button">Save Defaults</button>
-          <button id="daily-research-btn" class="btn btn-sky" type="button">🔎 Preview Research</button>
-          <button id="daily-run-btn" class="btn btn-accent" type="button">🚀 Run Pipeline Now</button>
+          <button id="daily-save-btn" class="btn btn-ghost pc-btn" type="button">Save Defaults</button>
+          <button id="daily-research-btn" class="btn btn-sky pc-btn" type="button">Preview Research</button>
+          <button id="daily-run-btn" class="btn btn-accent pc-btn" type="button">Run Pipeline Now</button>
         </div>
       </div>
 
@@ -611,8 +1401,8 @@
   <dialog id="github-modal" class="modal">
     <div class="modal-card modal-wide">
       <div class="modal-head">
-        <h2>GitHub Repo → YouTube Video &amp; Changelog</h2>
-        <button id="close-github-modal" class="btn" type="button">Close</button>
+        <h2>GitHub Repo → Video</h2>
+        <button id="close-github-modal" class="btn btn-ghost btn-icon pc-btn" type="button" aria-label="Close">✕</button>
       </div>
       <div class="form-grid">
         <label for="gh-repo-input">GitHub Repository URL or slug (one per line for Multi-Repo Digest)</label>
@@ -680,10 +1470,10 @@
         </div>
 
         <div class="modal-foot">
-          <button id="gh-save-btn" class="btn" type="button">Save Defaults</button>
-          <button id="gh-watch-add-btn" class="btn" type="button">+ Watch Repo</button>
-          <button id="gh-inspect-btn" class="btn btn-sky" type="button">🔎 Inspect Repo</button>
-          <button id="gh-run-btn" class="btn btn-accent" type="button">🚀 Generate Video</button>
+          <button id="gh-save-btn" class="btn btn-ghost pc-btn" type="button">Save Defaults</button>
+          <button id="gh-watch-add-btn" class="btn pc-btn" type="button">+ Watch Repo</button>
+          <button id="gh-inspect-btn" class="btn btn-sky pc-btn" type="button">Inspect Repo</button>
+          <button id="gh-run-btn" class="btn btn-accent pc-btn" type="button">Generate Video</button>
         </div>
       </div>
 
@@ -707,8 +1497,8 @@
   <dialog id="colab-modal" class="modal">
     <div class="modal-card modal-wide">
       <div class="modal-head">
-        <h2>Google Colab GPU Burst Renderer</h2>
-        <button id="close-colab-modal" class="btn" type="button">Close</button>
+        <h2>Colab GPU Burst Renderer</h2>
+        <button id="close-colab-modal" class="btn btn-ghost btn-icon pc-btn" type="button" aria-label="Close">✕</button>
       </div>
 
       <div id="colab-status-box" class="yt-box">Checking Google Colab CLI &amp; authentication…</div>
@@ -783,8 +1573,8 @@
   <dialog id="burner-modal" class="modal">
     <div class="modal-card modal-wide">
       <div class="modal-head">
-        <h2>Quota-Paced Token Burner</h2>
-        <button id="close-burner-modal" class="btn" type="button">Close</button>
+        <h2>Token Burner</h2>
+        <button id="close-burner-modal" class="btn btn-ghost btn-icon pc-btn" type="button" aria-label="Close">✕</button>
       </div>
 
       <div id="burner-plan-box" class="yt-box">Loading AGY quota usage &amp; burn plan…</div>
@@ -792,116 +1582,118 @@
       <div id="burner-pools-grid" class="burner-pools-grid"></div>
 
       <div class="modal-foot burner-actions">
-        <button id="burner-start-btn" class="btn btn-accent" type="button">▶ Start Burning</button>
-        <button id="burner-stop-btn" class="btn" type="button">■ Stop</button>
-        <button id="burner-spin-btn" class="btn btn-sky" type="button">⚡ Spin Once Now</button>
-        <button id="burner-dryrun-btn" class="btn" type="button">Dry Run Plan</button>
-        <button id="burner-pin-current-btn" class="btn" type="button">Pin Current Video</button>
-        <button id="burner-refresh-btn" class="btn" type="button">↻ Refresh Usage</button>
+        <button id="burner-start-btn" class="btn btn-accent pc-btn" type="button">Start Burning</button>
+        <button id="burner-stop-btn" class="btn btn-danger pc-btn" type="button">Stop</button>
+        <button id="burner-spin-btn" class="btn btn-sky pc-btn" type="button">Spin Once Now</button>
+        <button id="burner-dryrun-btn" class="btn pc-btn" type="button">Dry Run Plan</button>
+        <button id="burner-pin-current-btn" class="btn btn-ghost pc-btn" type="button">Pin Current Video</button>
+        <button id="burner-refresh-btn" class="btn btn-ghost pc-btn" type="button">Refresh Usage</button>
       </div>
 
       <div id="burner-active-box" class="burner-active-box"></div>
 
-      <h3 class="mt-gap">Quota Pacing &amp; Quality Settings</h3>
-      <div class="form-grid">
-        <div class="form-row">
-          <div>
-            <label for="burner-reserve-weekly">Weekly Reserve (%)</label>
-            <input id="burner-reserve-weekly" type="number" min="0" max="80" step="1" value="6" />
+      <details class="vs-disclosure mt-gap">
+        <summary>Pacing &amp; Pool Rules</summary>
+        <div class="vs-disclosure-body form-grid">
+          <div class="form-row">
+            <div>
+              <label for="burner-reserve-weekly">Weekly Reserve (%)</label>
+              <input id="burner-reserve-weekly" type="number" min="0" max="80" step="1" value="6" />
+            </div>
+            <div>
+              <label for="burner-reserve-5h">5-Hour Reserve (%)</label>
+              <input id="burner-reserve-5h" type="number" min="0" max="80" step="1" value="10" />
+            </div>
+            <div>
+              <label for="burner-min-reserve">Hard Floor (%)</label>
+              <input id="burner-min-reserve" type="number" min="0" max="25" step="1" value="2" />
+            </div>
           </div>
-          <div>
-            <label for="burner-reserve-5h">5-Hour Reserve (%)</label>
-            <input id="burner-reserve-5h" type="number" min="0" max="80" step="1" value="10" />
-          </div>
-          <div>
-            <label for="burner-min-reserve">Hard Floor (%)</label>
-            <input id="burner-min-reserve" type="number" min="0" max="25" step="1" value="2" />
-          </div>
-        </div>
 
-        <div class="form-row">
-          <div>
-            <label for="burner-sprint-hours">Weekly Sprint Window (hrs)</label>
-            <input id="burner-sprint-hours" type="number" min="1" max="168" step="1" value="24" />
+          <div class="form-row">
+            <div>
+              <label for="burner-sprint-hours">Weekly Sprint Window (hrs)</label>
+              <input id="burner-sprint-hours" type="number" min="1" max="168" step="1" value="24" />
+            </div>
+            <div>
+              <label for="burner-min-spins">Min Spins / Video</label>
+              <input id="burner-min-spins" type="number" min="1" max="12" step="1" value="3" />
+            </div>
+            <div>
+              <label for="burner-max-spins">Max Spins / Video</label>
+              <input id="burner-max-spins" type="number" min="1" max="20" step="1" value="6" />
+            </div>
           </div>
-          <div>
-            <label for="burner-min-spins">Min Spins / Video</label>
-            <input id="burner-min-spins" type="number" min="1" max="12" step="1" value="3" />
-          </div>
-          <div>
-            <label for="burner-max-spins">Max Spins / Video</label>
-            <input id="burner-max-spins" type="number" min="1" max="20" step="1" value="6" />
-          </div>
-        </div>
 
-        <div class="form-row">
-          <div>
-            <label for="burner-perfection">Perfection Score Target</label>
-            <input id="burner-perfection" type="number" min="60" max="100" step="1" value="95" />
+          <div class="form-row">
+            <div>
+              <label for="burner-perfection">Perfection Score Target</label>
+              <input id="burner-perfection" type="number" min="60" max="100" step="1" value="95" />
+            </div>
+            <div>
+              <label for="burner-format">Default New Video Format</label>
+              <select id="burner-format">
+                <option value="9:16">9:16 YouTube Shorts</option>
+                <option value="16:9">16:9 Long-Form</option>
+              </select>
+            </div>
+            <div>
+              <label for="burner-pinned-id">Pinned Project ID</label>
+              <input id="burner-pinned-id" type="text" placeholder="(auto-select)" />
+            </div>
           </div>
-          <div>
-            <label for="burner-format">Default New Video Format</label>
-            <select id="burner-format">
-              <option value="9:16">9:16 YouTube Shorts</option>
-              <option value="16:9">16:9 Long-Form</option>
-            </select>
-          </div>
-          <div>
-            <label for="burner-pinned-id">Pinned Project ID</label>
-            <input id="burner-pinned-id" type="text" placeholder="(auto-select)" />
-          </div>
-        </div>
 
-        <div class="form-row">
-          <div>
-            <label for="burner-min-surplus">Min Weekly Surplus (%)</label>
-            <input id="burner-min-surplus" type="number" min="-50" max="50" step="1" value="2" />
+          <div class="form-row">
+            <div>
+              <label for="burner-min-surplus">Min Weekly Surplus (%)</label>
+              <input id="burner-min-surplus" type="number" min="-50" max="50" step="1" value="2" />
+            </div>
+            <div>
+              <label for="burner-cross-pool-buffer">Cross-Pool Buffer (%)</label>
+              <input id="burner-cross-pool-buffer" type="number" min="0" max="30" step="1" value="5" />
+            </div>
           </div>
-          <div>
-            <label for="burner-cross-pool-buffer">Cross-Pool Buffer (%)</label>
-            <input id="burner-cross-pool-buffer" type="number" min="0" max="30" step="1" value="5" />
+
+          <div class="check-row">
+            <label class="check-item" for="burner-conserve-deficit">
+              <input id="burner-conserve-deficit" type="checkbox" checked />
+              <span>Conserve on Weekly Deficit</span>
+            </label>
+            <label class="check-item" for="burner-pool-gemini">
+              <input id="burner-pool-gemini" type="checkbox" checked />
+              <span>Gemini Pool</span>
+            </label>
+            <label class="check-item" for="burner-pool-claude">
+              <input id="burner-pool-claude" type="checkbox" checked />
+              <span>Claude Pool</span>
+            </label>
+            <label class="check-item" for="burner-src-daily">
+              <input id="burner-src-daily" type="checkbox" checked />
+              <span>Auto: Daily Research</span>
+            </label>
+            <label class="check-item" for="burner-src-aquarium">
+              <input id="burner-src-aquarium" type="checkbox" checked />
+              <span>Auto: Tank Comedy</span>
+            </label>
+            <label class="check-item" for="burner-yield">
+              <input id="burner-yield" type="checkbox" checked />
+              <span>Yield to Interactive</span>
+            </label>
+            <label class="check-item" for="burner-polish-first">
+              <input id="burner-polish-first" type="checkbox" checked />
+              <span>Polish Drafts First</span>
+            </label>
+            <label class="check-item" for="burner-autopublish">
+              <input id="burner-autopublish" type="checkbox" />
+              <span>Auto-Publish (Unlisted)</span>
+            </label>
+          </div>
+
+          <div class="modal-foot">
+            <button id="burner-save-cfg-btn" class="btn btn-sky pc-btn" type="button">Save Burner Settings</button>
           </div>
         </div>
-
-        <div class="check-row">
-          <label class="check-item" for="burner-conserve-deficit">
-            <input id="burner-conserve-deficit" type="checkbox" checked />
-            <span>Conserve on Weekly Deficit</span>
-          </label>
-          <label class="check-item" for="burner-pool-gemini">
-            <input id="burner-pool-gemini" type="checkbox" checked />
-            <span>Gemini Pool</span>
-          </label>
-          <label class="check-item" for="burner-pool-claude">
-            <input id="burner-pool-claude" type="checkbox" checked />
-            <span>Claude Pool</span>
-          </label>
-          <label class="check-item" for="burner-src-daily">
-            <input id="burner-src-daily" type="checkbox" checked />
-            <span>Auto: Daily Research</span>
-          </label>
-          <label class="check-item" for="burner-src-aquarium">
-            <input id="burner-src-aquarium" type="checkbox" checked />
-            <span>Auto: Tank Comedy</span>
-          </label>
-          <label class="check-item" for="burner-yield">
-            <input id="burner-yield" type="checkbox" checked />
-            <span>Yield to Interactive</span>
-          </label>
-          <label class="check-item" for="burner-polish-first">
-            <input id="burner-polish-first" type="checkbox" checked />
-            <span>Polish Drafts First</span>
-          </label>
-          <label class="check-item" for="burner-autopublish">
-            <input id="burner-autopublish" type="checkbox" />
-            <span>Auto-Publish (Unlisted)</span>
-          </label>
-        </div>
-
-        <div class="modal-foot">
-          <button id="burner-save-cfg-btn" class="btn btn-sky" type="button">Save Burner Settings</button>
-        </div>
-      </div>
+      </details>
 
       <h3 class="mt-gap">Video Topic Queue</h3>
       <div class="form-grid">
@@ -928,84 +1720,91 @@
   <dialog id="veo-modal" class="modal">
     <div class="modal-card modal-wide">
       <div class="modal-head">
-        <h2>Google Veo 3.1 &amp; Google Flow Studio</h2>
-        <button id="close-veo-modal" class="btn" type="button">Close</button>
+        <h2>Veo 3.1 &amp; Google Flow</h2>
+        <button id="close-veo-modal" class="btn btn-ghost btn-icon pc-btn" type="button" aria-label="Close">✕</button>
       </div>
 
       <div class="veo-section-head">
         <h3>Google Flow (Included in Google AI Ultra)</h3>
         <div class="modal-foot">
-          <a class="btn btn-accent" href="https://labs.google/flow" target="_blank" rel="noopener noreferrer">Open Google Flow ↗</a>
-          <button id="veo-copy-all-btn" class="btn btn-sky" type="button">Copy All Scene Prompts</button>
-          <button id="veo-build-final-btn" class="btn" type="button">🎬 Build Final 1080p</button>
+          <a class="btn btn-accent pc-btn" href="https://labs.google/flow" target="_blank" rel="noopener noreferrer">Open Google Flow ↗</a>
+          <button id="veo-copy-all-btn" class="btn btn-sky pc-btn" type="button">Copy All Prompts</button>
+          <button id="veo-build-final-btn" class="btn pc-btn" type="button">Build 1080p</button>
         </div>
       </div>
       <div id="veo-scenes-list" class="veo-scenes-grid"></div>
 
-      <h3 class="mt-gap">Direct Veo 3.1 API (1-Click Automated Batch)</h3>
-      <div id="veo-status-box" class="yt-box">Checking Veo 3.1 API configuration…</div>
+      <details class="vs-disclosure mt-gap">
+        <summary>Direct Veo 3.1 API (Automated Batch)</summary>
+        <div class="vs-disclosure-body">
+          <div id="veo-status-box" class="yt-box">Checking Veo 3.1 API configuration…</div>
 
-      <div class="form-grid mt-gap">
-        <label for="veo-api-key">Gemini API Key (from <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">aistudio.google.com/apikey</a>)</label>
-        <div class="form-row">
-          <input id="veo-api-key" type="password" placeholder="AQ... or AIza... (stored locally with 0600 permissions)" autocomplete="off" />
-          <div class="modal-foot">
-            <button id="veo-save-key-btn" class="btn btn-sky" type="button">Save Key</button>
-            <button id="veo-clear-key-btn" class="btn" type="button">Clear Key</button>
+          <div class="form-grid mt-gap">
+            <label for="veo-api-key">Gemini API Key (from <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">aistudio.google.com/apikey</a>)</label>
+            <div class="form-row">
+              <input id="veo-api-key" type="password" placeholder="AQ... or AIza... (stored locally with 0600 permissions)" autocomplete="off" />
+              <div class="modal-foot">
+                <button id="veo-save-key-btn" class="btn btn-sky pc-btn" type="button">Save Key</button>
+                <button id="veo-clear-key-btn" class="btn btn-danger pc-btn" type="button">Clear Key</button>
+              </div>
+            </div>
+
+            <div class="form-row">
+              <div>
+                <label for="veo-model">Veo Model</label>
+                <select id="veo-model">
+                  <option value="gemini-omni-1.2-flash" selected>Gemini Omni 1.2 Flash (Native Video + Dialogue + Audio · Recommended)</option>
+                  <option value="gemini-omni-1.1-flash">Gemini Omni 1.1 Flash</option>
+                  <option value="gemini-omni-flash-preview">Gemini Omni Flash Preview</option>
+                  <option value="veo-3.1-generate-preview">Veo 3.1 Preview (Legacy Vertex/LRO)</option>
+                  <option value="veo-3.1-fast-generate-preview">Veo 3.1 Fast Preview (Legacy)</option>
+                  <option value="veo-3.0-generate-001">Veo 3.0 Standard (Legacy)</option>
+                  <option value="veo-3.0-fast-generate-001">Veo 3.0 Fast (Legacy)</option>
+                </select>
+              </div>
+              <div>
+                <label for="veo-resolution">Resolution</label>
+                <select id="veo-resolution">
+                  <option value="720p" selected>720p (4s / 6s / 8s per shot)</option>
+                  <option value="1080p">1080p Full HD (8s per shot)</option>
+                </select>
+              </div>
+            </div>
+
+            <label for="veo-budget-usd">Monthly Budget Cap (USD · auto-resets monthly)</label>
+            <div class="form-row">
+              <input id="veo-budget-usd" type="number" min="0" max="500" step="5" value="35" />
+              <div class="modal-foot">
+                <button id="veo-save-budget-btn" class="btn pc-btn" type="button">Save Budget</button>
+              </div>
+            </div>
+
+            <div class="check-row">
+              <label class="check-item" for="veo-force">
+                <input id="veo-force" type="checkbox" />
+                <span>Re-render existing cached clips</span>
+              </label>
+            </div>
+
+            <div class="modal-foot">
+              <button id="veo-render-btn" class="btn btn-accent pc-btn" type="button">Render All Scenes via Veo 3.1 API</button>
+            </div>
+          </div>
+
+          <div class="agy-log-wrap mt-sm">
+            <div class="agy-log-head">Veo 3.1 Render Progress</div>
+            <pre id="veo-progress-log" class="agy-log">Ready.</pre>
           </div>
         </div>
-
-        <div class="form-row">
-          <div>
-            <label for="veo-model">Veo Model</label>
-            <select id="veo-model">
-              <option value="gemini-omni-1.2-flash" selected>Gemini Omni 1.2 Flash (Native Video + Dialogue + Audio · Recommended)</option>
-              <option value="gemini-omni-1.1-flash">Gemini Omni 1.1 Flash</option>
-              <option value="gemini-omni-flash-preview">Gemini Omni Flash Preview</option>
-              <option value="veo-3.1-generate-preview">Veo 3.1 Preview (Legacy Vertex/LRO)</option>
-              <option value="veo-3.1-fast-generate-preview">Veo 3.1 Fast Preview (Legacy)</option>
-              <option value="veo-3.0-generate-001">Veo 3.0 Standard (Legacy)</option>
-              <option value="veo-3.0-fast-generate-001">Veo 3.0 Fast (Legacy)</option>
-            </select>
-          </div>
-          <div>
-            <label for="veo-resolution">Resolution</label>
-            <select id="veo-resolution">
-              <option value="720p" selected>720p (4s / 6s / 8s per shot)</option>
-              <option value="1080p">1080p Full HD (8s per shot)</option>
-            </select>
-          </div>
-        </div>
-
-        <label for="veo-budget-usd">Monthly Budget Cap (USD · auto-resets monthly)</label>
-        <div class="form-row">
-          <input id="veo-budget-usd" type="number" min="0" max="500" step="5" value="35" />
-          <div class="modal-foot">
-            <button id="veo-save-budget-btn" class="btn" type="button">Save Budget</button>
-          </div>
-        </div>
-
-        <div class="check-row">
-          <label class="check-item" for="veo-force">
-            <input id="veo-force" type="checkbox" />
-            <span>Re-render existing cached clips</span>
-          </label>
-        </div>
-
-        <div class="modal-foot">
-          <button id="veo-render-btn" class="btn btn-accent" type="button">🎥 Render All Scenes via Veo 3.1 API</button>
-        </div>
-      </div>
-
-      <div class="agy-log-wrap">
-        <div class="agy-log-head">Veo 3.1 Render Progress</div>
-        <pre id="veo-progress-log" class="agy-log">Ready.</pre>
-      </div>
+      </details>
     </div>
   </dialog>
 </div>
 
 <script src="./shared-ui/dom.js"></script>
 <script src="./app.js"></script>
+<script src="./manual-composer.js"></script>
+<script src="./manual-motion-ref.js"></script>
+<script src="./manual-studio.js"></script>
 </body>
 </html>

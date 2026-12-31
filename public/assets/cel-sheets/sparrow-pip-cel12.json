@@ -1,0 +1,278 @@
+{
+  "schemaVersion": 2,
+  "id": "sparrow-pip",
+  "label": "Pip the Theater Sparrow",
+  "template": "flyer-12",
+  "stylePack": "paper-craft-cel",
+  "image": "sparrow-pip-cel12.png",
+  "qaImage": "sparrow-pip-cel12-qa.png",
+  "previewWebp": "sparrow-pip-cel12-preview.webp",
+  "frameCount": 12,
+  "cols": 12,
+  "rows": 1,
+  "frameW": 256,
+  "frameH": 256,
+  "anchorMode": "center",
+  "anchor": {
+    "x": 0.5,
+    "y": 0.5
+  },
+  "baseScale": 0.72171,
+  "sourceSeedHash": "d1eddc4961e8aef0",
+  "luminanceFactor": 1.015,
+  "clips": {
+    "idle": {
+      "frames": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "fps": 10,
+      "loop": true
+    },
+    "run": {
+      "frames": [
+        4,
+        5,
+        6,
+        5
+      ],
+      "fps": 12,
+      "loop": true
+    },
+    "walk": {
+      "frames": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "fps": 8,
+      "loop": true
+    },
+    "attack": {
+      "frames": [
+        8,
+        9,
+        6,
+        0
+      ],
+      "fps": 12,
+      "loop": false
+    },
+    "hit": {
+      "frames": [
+        10
+      ],
+      "fps": 1,
+      "loop": false
+    }
+  },
+  "frames": [
+    {
+      "empty": false,
+      "scale": 0.7217,
+      "box": [
+        58,
+        29,
+        198,
+        226
+      ],
+      "w": 141,
+      "h": 198,
+      "comX": 130.82,
+      "comY": 120.21,
+      "opaque": 18003,
+      "idx": 0,
+      "slot": "flap_up"
+    },
+    {
+      "empty": false,
+      "scale": 0.7217,
+      "box": [
+        25,
+        48,
+        230,
+        206
+      ],
+      "w": 206,
+      "h": 159,
+      "comX": 126.56,
+      "comY": 115.93,
+      "opaque": 18368,
+      "idx": 1,
+      "slot": "flap_mid_down"
+    },
+    {
+      "empty": false,
+      "scale": 0.7217,
+      "box": [
+        24,
+        50,
+        231,
+        204
+      ],
+      "w": 208,
+      "h": 155,
+      "comX": 132.65,
+      "comY": 132.28,
+      "opaque": 17280,
+      "idx": 2,
+      "slot": "flap_down"
+    },
+    {
+      "empty": false,
+      "scale": 0.7217,
+      "box": [
+        42,
+        37,
+        214,
+        218
+      ],
+      "w": 173,
+      "h": 182,
+      "comX": 127.69,
+      "comY": 117.27,
+      "opaque": 18530,
+      "idx": 3,
+      "slot": "flap_mid_up"
+    },
+    {
+      "empty": false,
+      "scale": 0.7217,
+      "box": [
+        32,
+        42,
+        222,
+        213
+      ],
+      "w": 191,
+      "h": 172,
+      "comX": 125.18,
+      "comY": 116.23,
+      "opaque": 18486,
+      "idx": 4,
+      "slot": "glide_a"
+    },
+    {
+      "empty": false,
+      "scale": 0.7217,
+      "box": [
+        38,
+        32,
+        217,
+        222
+      ],
+      "w": 180,
+      "h": 191,
+      "comX": 136.1,
+      "comY": 124.7,
+      "opaque": 18351,
+      "idx": 5,
+      "slot": "glide_b"
+    },
+    {
+      "empty": false,
+      "scale": 0.7217,
+      "box": [
+        10,
+        68,
+        245,
+        187
+      ],
+      "w": 236,
+      "h": 120,
+      "comX": 127.94,
+      "comY": 126.76,
+      "opaque": 18047,
+      "idx": 6,
+      "slot": "dart_tuck"
+    },
+    {
+      "empty": false,
+      "scale": 0.7217,
+      "box": [
+        50,
+        32,
+        206,
+        222
+      ],
+      "w": 157,
+      "h": 191,
+      "comX": 136.14,
+      "comY": 123.95,
+      "opaque": 18215,
+      "idx": 7,
+      "slot": "hover_brace"
+    },
+    {
+      "empty": false,
+      "scale": 0.7217,
+      "box": [
+        60,
+        31,
+        194,
+        224
+      ],
+      "w": 135,
+      "h": 194,
+      "comX": 135.47,
+      "comY": 122.96,
+      "opaque": 17679,
+      "idx": 8,
+      "slot": "attack_windup"
+    },
+    {
+      "empty": false,
+      "scale": 0.7217,
+      "box": [
+        10,
+        70,
+        245,
+        184
+      ],
+      "w": 236,
+      "h": 115,
+      "comX": 127.76,
+      "comY": 126.21,
+      "opaque": 17780,
+      "idx": 9,
+      "slot": "attack_strike"
+    },
+    {
+      "empty": false,
+      "scale": 0.7217,
+      "box": [
+        42,
+        32,
+        212,
+        224
+      ],
+      "w": 171,
+      "h": 193,
+      "comX": 147.27,
+      "comY": 142.78,
+      "opaque": 18459,
+      "idx": 10,
+      "slot": "hit_recoil"
+    },
+    {
+      "empty": false,
+      "scale": 0.7217,
+      "box": [
+        52,
+        32,
+        202,
+        224
+      ],
+      "w": 151,
+      "h": 193,
+      "comX": 129.84,
+      "comY": 120.8,
+      "opaque": 18155,
+      "idx": 11,
+      "slot": "flare"
+    }
+  ]
+}

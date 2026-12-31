@@ -1,6 +1,6 @@
 "use strict";
 
-const { execFile } = require("child_process");
+const { execFile, spawnSync } = require("child_process");
 const fs = require("fs");
 const http = require("http");
 const os = require("os");
@@ -8,11 +8,47 @@ const path = require("path");
 
 const { loadShared } = require("./lib/shared-loader");
 const { createProjectStore, sanitizeId } = require("./lib/project-store");
-const { createVoiceClient, EMOTION_PRESETS } = require("./lib/voice-client");
+const { createVoiceClient, EMOTION_PRESETS, findBin } = require("./lib/voice-client");
 const { createSceneRenderer } = require("./lib/scene-renderers");
 const { createAssembler } = require("./lib/assembler");
+const { buildMotionHtmlDocument } = require("./lib/scene-renderers");
+const { buildKineticStageHtml, buildParallaxArtHtml, buildThreeStageHtml } = require("./lib/motion-engine");
+const { computeAudioEnvelope } = require("./lib/audio-envelope");
+const { resolveEffectiveSceneOverrides, diffOverrideSession, normalizeSceneOverrides } = require("./lib/manual-overrides");
+const { createMotionReferenceLibrary } = require("./lib/motion-reference-library");
+const { optimizeActorMotionFit, closeFallbackBrowser } = require("./lib/motion-fit-optimizer");
+const { scoreMotionFit, scoreSkeletonMotionFit } = require("./lib/motion-fit-scorer");
+const motionSkeletonClip = require("./lib/motion-skeleton-clip");
+const { importBvhToMotionClip } = require("./lib/bvh-mocap-importer");
+const { extractPoseSkeletonFromVideo } = require("./lib/pose-skeleton-extractor");
+const { sha256Json } = require("./lib/assembler");
+const {
+  listBlinkAssets,
+  listShared2dLibrary,
+  resolveSafeBlinkAssetPath,
+  importBlinkAssetToProject,
+  exportProjectAssetsToSharedLibrary,
+} = require("./lib/blink-asset-bridge");
+const { syncBlinkAnimationLab } = require("./lib/blink-animation-lab");
+const {
+  MANUAL_SCENE_PRESETS,
+  normalizeManualSceneSpec,
+  buildManualSceneHtml,
+} = require("./lib/manual-scene-compiler");
+const {
+  ANATOMY_BLUEPRINTS,
+  validateRigManifest,
+} = require("./lib/articulation-engine");
+const {
+  RIG_ARCHETYPES,
+  TEMPERAMENTS,
+  BIOME_PRESETS,
+} = require("./lib/rig-archetypes");
+const { STORY_TEMPLATES } = require("./lib/story-agents");
 const { createAgyBridge } = require("./lib/agy-bridge");
 const { createYouTubePublisher, normalizeLinkEntries, buildVideoDescription, buildVideoTags, linkCompanionProjects, validateSlopChannelVisualGate } = require("./lib/youtube-publisher");
+const { createYouTubeChannelGuard } = require("./lib/youtube-channel-guard");
+const { createAlgoRecoveryAgent } = require("./lib/algo-recovery-agent");
 const { auditYouTubePackaging, buildOptimizedHashtags } = require("./lib/youtube-optimizer");
 const { createWaymarkWorkbench, loadVideoConfig, saveVideoConfig } = require("./lib/waymark-workbench");
 const { createDailyPipeline, computeOptimalPublishSlots } = require("./lib/daily-pipeline");
@@ -26,12 +62,14 @@ const { runRandomQaSample, pipeQaFindingsToFeedback, recordAgentQaVerdict } = re
 const { buildDefaultVideoGraph, resolveVideoGraphTimings, auditVideoGraph } = require("./lib/video-graph");
 const { resolveCreatorBrand, sanitizeCreatorBrand } = require("./lib/brand-kit");
 const { createColabClient } = require("./lib/colab-client");
+const celSlopEngine = require("./lib/cel-slop-engine");
 const { createVeoClient } = require("./lib/veo-client");
 const { createLocalVideoClient } = require("./lib/local-video-client");
 const { createPipelineRunner } = require("./lib/pipeline-runner");
 const { createTokenBurner } = require("./lib/token-burner");
 const aquariumSeries = require("./lib/aquarium-series");
 const versusSeries = require("./lib/versus-series");
+const celSeries = require("./lib/cel-series-engine");
 
 const appKit = loadShared("app-kit");
 const eventBus = loadShared("event-bus");
@@ -54,10 +92,81 @@ const MEDIA_MIMES = {
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".webp": "image/webp",
+  ".svg": "image/svg+xml",
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
+  ".glb": "model/gltf-binary",
+  ".otf": "font/otf",
+  ".ttf": "font/ttf",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
   ".srt": "text/plain; charset=utf-8",
   ".txt": "text/plain; charset=utf-8",
   ".json": "application/json; charset=utf-8",
 };
+
+function resolveSafeSubpath(rootDir, rawRel) {
+  if (!rootDir || rawRel === undefined || rawRel === null) return null;
+  let decoded = "";
+  try {
+    decoded = decodeURIComponent(String(rawRel));
+  } catch {
+    return null;
+  }
+  if (!decoded || decoded.includes("\0") || decoded.includes("\\")) return null;
+  const trimmed = decoded.replace(/^\/+/, "");
+  if (!trimmed) return null;
+  const segments = trimmed.split("/");
+  for (const seg of segments) {
+    if (!seg || seg === "." || seg === "..") return null;
+  }
+  const absRoot = path.resolve(rootDir);
+  const full = path.resolve(absRoot, trimmed);
+  if (!full.startsWith(absRoot + path.sep)) return null;
+  if (fs.existsSync(full)) {
+    try {
+      const realRoot = fs.realpathSync(absRoot);
+      const realFull = fs.realpathSync(full);
+      if (!realFull.startsWith(realRoot + path.sep)) return null;
+      if (!fs.statSync(realFull).isFile()) return null;
+    } catch {
+      return null;
+    }
+  }
+  return full;
+}
+
+function rewriteStagePreviewHtml(html, { basePath, projectId, sceneId }) {
+  const cleanBase = basePath || "";
+  const assetsPrefix = `${cleanBase}/api/projects/${encodeURIComponent(projectId)}/assets`;
+  const previewPrefix = `${cleanBase}/stage-preview/${encodeURIComponent(projectId)}/${encodeURIComponent(sceneId)}`;
+  let out = String(html || "");
+  out = out.replace(/(["'(])\/assets\//g, `$1${assetsPrefix}/`);
+  out = out.replace(/(["'])\/assets(["'])/g, `$1${assetsPrefix}$2`);
+  out = out.replace(/(["'])\/vendor\/stage-kit\.js(["'])/g, `$1${cleanBase}/vendor/stage-kit.js$2`);
+  out = out.replace(/(["'(])\/vendor\/three\//g, `$1${cleanBase}/vendor/three/`);
+  out = out.replace(/(["'(])\/shared-paper\//g, `$1${previewPrefix}/shared-paper/`);
+  out = out.replace(/(["'(])\/game-assets\//g, `$1${previewPrefix}/game-assets/`);
+  out = out.replace(
+    /(["'(])\/(bg\.img|actor-proxy\.png|actor-scout\.png|art\.img|depth\.img|asset\.glb)(["')])/g,
+    `$1${previewPrefix}/$2$3`
+  );
+  return out;
+}
+
+function injectStagePreviewBootstrap(html, { basePath, bootstrap }) {
+  const cleanBase = basePath || "";
+  const safeJson = JSON.stringify(bootstrap || {}).replace(/<\/script/gi, "<\\/script");
+  const tags =
+    `<script type="application/json" id="__vsPreviewBootstrap">${safeJson}</script>\n` +
+    `<script src="${cleanBase}/manual-preview-bridge.js"></script>\n`;
+  if (/<head[^>]*>/i.test(html)) {
+    return html.replace(/<head[^>]*>/i, (m) => `${m}\n${tags}`);
+  }
+  return `${tags}${html}`;
+}
 
 function readBinaryBody(req, maxBytes = 100 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
@@ -140,6 +249,87 @@ function createVideoStudioApp(opts = {}) {
   const clusterAgentUrl = opts.clusterAgentUrl || process.env.CLUSTER_AGENT_URL || "http://127.0.0.1:8080";
   const fetchFn = opts.fetchFn || globalThis.fetch;
   const knowledgeGraphFile = opts.knowledgeGraphFile || path.join(os.homedir(), ".cluster", "knowledge-graph.json");
+  const blinkAssetsDir = opts.blinkAssetsDir || "";
+
+  function execFileAsync(cmd, args, execOpts = {}) {
+    return new Promise((resolve, reject) => {
+      execFile(cmd, args, { maxBuffer: 8 * 1024 * 1024, ...execOpts }, (err, stdout, stderr) => {
+        if (err) {
+          return reject(
+            Object.assign(new Error((stderr || stdout || err.message || String(err)).trim()), {
+              statusCode: 500,
+              stdout: String(stdout || ""),
+              stderr: String(stderr || ""),
+            })
+          );
+        }
+        resolve({ stdout: String(stdout || ""), stderr: String(stderr || "") });
+      });
+    });
+  }
+
+  function listProjectRigs(proj) {
+    const tree = store.listAssetsRecursive(proj.id);
+    const out = [];
+    for (const f of tree.files) {
+      if (!/-rig(-hd)?\.json$/i.test(f.name)) continue;
+      const full = resolveSafeSubpath(proj.assetsDir, f.relPath);
+      if (!full || !fs.existsSync(full)) continue;
+      let manifest = null;
+      try {
+        manifest = JSON.parse(fs.readFileSync(full, "utf8"));
+      } catch {
+        continue;
+      }
+      const validation = validateRigManifest(manifest);
+      const qaRel = f.relPath.replace(/-rig(-hd)?\.json$/i, "-rig-qa.png");
+      const qaFull = resolveSafeSubpath(proj.assetsDir, qaRel);
+      const hasQa = Boolean(qaFull && fs.existsSync(qaFull));
+      out.push({
+        relPath: f.relPath,
+        name: f.name,
+        creatureId: String((manifest && (manifest.creatureId || manifest.name)) || f.name.replace(/-rig(-hd)?\.json$/i, "")),
+        family: String((manifest && manifest.family) || ""),
+        version: Number((manifest && manifest.version) || 1),
+        source: String((manifest && manifest.source) || "studio"),
+        validation,
+        qaRelPath: hasQa ? qaRel : "",
+        qaUrl: hasQa ? `${basePath}/api/projects/${encodeURIComponent(proj.id)}/assets/${qaRel.split("/").map(encodeURIComponent).join("/")}` : "",
+      });
+    }
+    return out;
+  }
+
+  function listProjectMaps(proj) {
+    const tree = store.listAssetsRecursive(proj.id);
+    const out = [];
+    for (const f of tree.files) {
+      if (!/-map\.json$/i.test(f.name)) continue;
+      const full = resolveSafeSubpath(proj.assetsDir, f.relPath);
+      if (!full || !fs.existsSync(full)) continue;
+      let map = null;
+      try {
+        map = JSON.parse(fs.readFileSync(full, "utf8"));
+      } catch {
+        continue;
+      }
+      const qaRel = f.relPath.replace(/-map\.json$/i, "-map-qa.png");
+      const qaFull = resolveSafeSubpath(proj.assetsDir, qaRel);
+      const hasQa = Boolean(qaFull && fs.existsSync(qaFull));
+      out.push({
+        relPath: f.relPath,
+        name: f.name,
+        mapName: String((map && map.name) || f.name.replace(/-map\.json$/i, "")),
+        biome: String((map && map.biome) || ""),
+        logicalSize: Array.isArray(map && map.logicalSize) ? map.logicalSize : [1280, 720],
+        farPlate: String((map && map.farPlate) || ""),
+        occluderPlate: String((map && map.occluderPlate) || ""),
+        qaRelPath: hasQa ? qaRel : "",
+        qaUrl: hasQa ? `${basePath}/api/projects/${encodeURIComponent(proj.id)}/assets/${qaRel.split("/").map(encodeURIComponent).join("/")}` : "",
+      });
+    }
+    return out;
+  }
 
   function loadAlignByScene(proj) {
     let timeline = [];
@@ -285,6 +475,7 @@ function createVideoStudioApp(opts = {}) {
   const store = opts.store || createProjectStore({ dataDir: opts.dataDir });
   const aquariumSeriesDir = path.join(store.rootDir, "series", aquariumSeries.AQUARIUM_SERIES_ID);
   const versusSeriesDir = path.join(store.rootDir, "series", versusSeries.VERSUS_SERIES_ID);
+  const celSeriesDir = path.join(store.rootDir, "series", celSeries.CEL_SERIES_ID);
   const voiceClient = opts.voiceClient || createVoiceClient();
   const colabClient = opts.colabClient || createColabClient({ dataDir: store.rootDir });
   const veoClient =
@@ -303,7 +494,76 @@ function createVideoStudioApp(opts = {}) {
       fetchFn: opts.fetchFn,
     });
   const localVideoJobs = new Map();
+  const motionFitJobs = new Map();
+  const motionRefLib =
+    opts.motionRefLib ||
+    createMotionReferenceLibrary({
+      rootDir: opts.motionRefsDir || path.join(store.rootDir, "motion-references"),
+      fetchFn: opts.fetchFn,
+      localVideoClient,
+      videoConfigPath: opts.videoConfigPath,
+    });
   const activeBuildProjectIds = new Set();
+
+  function renderSideBySideCompareMp4({ refClipPath, rigMp4Path, outMp4Path, fitScore = null, label = "STAGEKIT FIT" }) {
+    const ffmpegBin = findBin("ffmpeg", "FFMPEG_BIN") || "ffmpeg";
+    const safeScore = fitScore !== null && Number.isFinite(Number(fitScore)) ? ` ${Math.round(Number(fitScore))}/100` : "";
+    const rightLabel = `${String(label || "STAGEKIT FIT").replace(/[:'\\]/g, "")}${safeScore}`;
+    const fcWithText =
+      `[0:v]scale=-2:540:flags=lanczos,pad=iw:540:(ow-iw)/2:0:black,setsar=1,` +
+      `drawtext=text='REFERENCE':fontcolor=0x38bdf8:fontsize=20:x=16:y=14:box=1:boxcolor=0x020617@0.72:boxborderw=6[left];` +
+      `[1:v]scale=-2:540:flags=lanczos,pad=iw:540:(ow-iw)/2:0:black,setsar=1,` +
+      `drawtext=text='${rightLabel}':fontcolor=0xf59e0b:fontsize=20:x=16:y=14:box=1:boxcolor=0x020617@0.72:boxborderw=6[right];` +
+      `[left][right]hstack=inputs=2:shortest=1[v]`;
+    const fcPlain =
+      `[0:v]scale=-2:540:flags=lanczos,setsar=1[left];` +
+      `[1:v]scale=-2:540:flags=lanczos,setsar=1[right];` +
+      `[left][right]hstack=inputs=2:shortest=1[v]`;
+
+    for (const fc of [fcWithText, fcPlain]) {
+      const proc = spawnSync(
+        ffmpegBin,
+        [
+          "-y",
+          "-v",
+          "error",
+          "-stream_loop",
+          "-1",
+          "-i",
+          refClipPath,
+          "-i",
+          rigMp4Path,
+          "-filter_complex",
+          fc,
+          "-map",
+          "[v]",
+          "-an",
+          "-c:v",
+          "libx264",
+          "-preset",
+          "veryfast",
+          "-crf",
+          "24",
+          "-pix_fmt",
+          "yuv420p",
+          "-movflags",
+          "+faststart",
+          outMp4Path,
+        ],
+        { encoding: "utf8", timeout: 90000 }
+      );
+      if (proc.status === 0 && fs.existsSync(outMp4Path)) {
+        return { ok: true, outMp4Path, labeled: fc === fcWithText };
+      }
+    }
+    throw new Error("ffmpeg side-by-side comparison render failed");
+  }
+
+  function resolveLocalLoopbackPreviewUrl(projectId, sceneId) {
+    const addr = server.address();
+    const activePort = addr && typeof addr === "object" && addr.port ? addr.port : port;
+    return `http://127.0.0.1:${activePort}${basePath}/stage-preview/${encodeURIComponent(projectId)}/${encodeURIComponent(sceneId)}/`;
+  }
 
   function findActiveMediaJob(projectId) {
     const cleanId = String(projectId || "").trim();
@@ -407,7 +667,19 @@ function createVideoStudioApp(opts = {}) {
       .map(serializeJob);
   }
   const renderer = opts.renderer || createSceneRenderer({ colabClient, localVideoClient });
-  const youtube = opts.youtube || createYouTubePublisher({ oauthPath: opts.youtubeOauthPath });
+  const channelGuardLedgerPath =
+    opts.channelGuardLedgerPath ||
+    (opts.store || opts.dataDir
+      ? path.join(store.rootDir || opts.dataDir || os.tmpdir(), "youtube-channel-ledger.json")
+      : undefined);
+  const channelGuard =
+    opts.channelGuard ||
+    createYouTubeChannelGuard({
+      videoConfigPath: opts.videoConfigPath,
+      ledgerPath: channelGuardLedgerPath,
+      store,
+    });
+  const youtube = opts.youtube || createYouTubePublisher({ oauthPath: opts.youtubeOauthPath, channelGuard });
   const workbench = opts.workbench || createWaymarkWorkbench({ configPath: opts.videoConfigPath });
 
   function getDefaultLinks() {
@@ -489,6 +761,7 @@ function createVideoStudioApp(opts = {}) {
       benchmarksDir: opts.benchmarksDir,
       fetchFn: opts.fetchFn,
     });
+  let algoRecoveryAgent = null;
   const dailyPipeline =
     opts.dailyPipeline ||
     createDailyPipeline({
@@ -503,6 +776,25 @@ function createVideoStudioApp(opts = {}) {
       videoConfigPath: opts.videoConfigPath,
       fetchFn: opts.fetchFn,
       getCreatorBrand,
+      getAlgoRecoveryDirectives: () =>
+        algoRecoveryAgent && typeof algoRecoveryAgent.formatPromptDirectives === "function"
+          ? algoRecoveryAgent.formatPromptDirectives()
+          : "",
+    });
+  const algoRecoveryStatePath =
+    opts.algoRecoveryStatePath ||
+    (opts.store || opts.dataDir
+      ? path.join(store.rootDir || opts.dataDir || os.tmpdir(), "algo-recovery.json")
+      : undefined);
+  algoRecoveryAgent =
+    opts.algoRecoveryAgent ||
+    createAlgoRecoveryAgent({
+      store,
+      youtube,
+      channelGuard,
+      dailyPipeline,
+      communityEngager,
+      statePath: algoRecoveryStatePath,
     });
   const githubPipeline =
     opts.githubPipeline ||
@@ -557,6 +849,7 @@ function createVideoStudioApp(opts = {}) {
       colabClient,
       assembler,
       youtube,
+      channelGuard,
       workbench,
       communityEngager,
       dailyPipeline,
@@ -817,23 +1110,28 @@ function createVideoStudioApp(opts = {}) {
         return appKit.sendJson(res, 200, { ok: true, scene, build }, { req });
       }
 
-      // Assets
-      const assetFileMatch = p.match(/^\/api\/projects\/([^/]+)\/assets\/([^/]+)$/);
+      // Assets (safe nested subpath serving for rigs/, scene-maps/, etc.)
+      const assetFileMatch = p.match(/^\/api\/projects\/([^/]+)\/assets\/(.+)$/);
       if (assetFileMatch && (req.method === "GET" || req.method === "HEAD")) {
         const projectId = sanitizeId(decodeURIComponent(assetFileMatch[1]), "projectId");
         const proj = store.getProject(projectId);
         if (!proj) return appKit.sendJson(res, 404, { ok: false, error: "Project not found" }, { req });
-        const safeName = path.basename(decodeURIComponent(assetFileMatch[2]));
-        if (!safeName || safeName === "." || safeName === "..") {
-          return appKit.sendJson(res, 400, { ok: false, error: "Invalid asset filename" }, { req });
+        const safePath = resolveSafeSubpath(proj.assetsDir, assetFileMatch[2]);
+        if (!safePath) {
+          return appKit.sendJson(res, 400, { ok: false, error: "Invalid asset path" }, { req });
         }
-        return serveFileWithRange(path.join(proj.assetsDir, safeName), req, res);
+        return serveFileWithRange(safePath, req, res);
       }
 
       const assetsMatch = p.match(/^\/api\/projects\/([^/]+)\/assets$/);
       if (assetsMatch) {
         const projectId = decodeURIComponent(assetsMatch[1]);
         if (req.method === "GET") {
+          const wantTree = urlObj.searchParams.get("recursive") === "1" || urlObj.searchParams.get("tree") === "1";
+          if (wantTree && typeof store.listAssetsRecursive === "function") {
+            const tree = store.listAssetsRecursive(projectId);
+            return appKit.sendJson(res, 200, { ok: true, assets: tree.files, categorized: tree.categorized }, { req });
+          }
           return appKit.sendJson(res, 200, { ok: true, assets: store.listAssets(projectId) }, { req });
         }
         if (req.method === "POST") {
@@ -849,6 +1147,1366 @@ function createVideoStudioApp(opts = {}) {
           const asset = store.saveAsset(projectId, filename, buf);
           return appKit.sendJson(res, 201, { ok: true, asset }, { req });
         }
+      }
+
+      // Non-destructive per-project & per-scene animation overrides
+      const animOvSceneMatch = p.match(/^\/api\/projects\/([^/]+)\/animation-overrides\/([^/]+)$/);
+      if (animOvSceneMatch) {
+        const projectId = sanitizeId(decodeURIComponent(animOvSceneMatch[1]), "projectId");
+        const sceneId = decodeURIComponent(animOvSceneMatch[2]);
+        const proj = store.getProject(projectId);
+        if (!proj) return appKit.sendJson(res, 404, { ok: false, error: "Project not found" }, { req });
+        if (req.method === "GET") {
+          const overrides = store.getAnimationOverrides(projectId);
+          return appKit.sendJson(
+            res,
+            200,
+            { ok: true, projectId, sceneId, sceneOverrides: resolveEffectiveSceneOverrides(overrides, sceneId) },
+            { req }
+          );
+        }
+        if (req.method === "PUT") {
+          const body = await appKit.readJsonBody(req, 2 * 1024 * 1024);
+          const patch = body && body.sceneOverrides !== undefined ? body.sceneOverrides : body;
+          const overrides = store.saveSceneAnimationOverrides(projectId, sceneId, patch);
+          return appKit.sendJson(
+            res,
+            200,
+            { ok: true, projectId, sceneId, overrides, sceneOverrides: resolveEffectiveSceneOverrides(overrides, sceneId) },
+            { req }
+          );
+        }
+        if (req.method === "DELETE") {
+          const overrides = store.saveSceneAnimationOverrides(projectId, sceneId, null);
+          return appKit.sendJson(
+            res,
+            200,
+            { ok: true, projectId, sceneId, overrides, sceneOverrides: resolveEffectiveSceneOverrides(overrides, sceneId) },
+            { req }
+          );
+        }
+      }
+
+      const animOvMatch = p.match(/^\/api\/projects\/([^/]+)\/animation-overrides$/);
+      if (animOvMatch) {
+        const projectId = sanitizeId(decodeURIComponent(animOvMatch[1]), "projectId");
+        const proj = store.getProject(projectId);
+        if (!proj) return appKit.sendJson(res, 404, { ok: false, error: "Project not found" }, { req });
+        if (req.method === "GET") {
+          return appKit.sendJson(res, 200, { ok: true, projectId, overrides: store.getAnimationOverrides(projectId) }, { req });
+        }
+        if (req.method === "PUT") {
+          const body = await appKit.readJsonBody(req, 4 * 1024 * 1024);
+          const nextOv = body && body.overrides && typeof body.overrides === "object" ? body.overrides : body;
+          const overrides = store.saveAnimationOverrides(projectId, nextOv);
+          return appKit.sendJson(res, 200, { ok: true, projectId, overrides }, { req });
+        }
+      }
+
+      // === Manual Studio Phase 2 & Blink the End Asset Bridge ===
+      if (p === "/api/manual/blueprints" && req.method === "GET") {
+        const blinkSummary = listBlinkAssets({ blinkAssetsDir, basePath }).counts;
+        return appKit.sendJson(
+          res,
+          200,
+          {
+            ok: true,
+            anatomyBlueprints: ANATOMY_BLUEPRINTS,
+            rigArchetypes: RIG_ARCHETYPES,
+            temperaments: TEMPERAMENTS,
+            biomePresets: BIOME_PRESETS,
+            storyTemplates: STORY_TEMPLATES,
+            scenePresets: MANUAL_SCENE_PRESETS,
+            blinkSummary,
+          },
+          { req }
+        );
+      }
+
+      if (p === "/api/manual/blink-assets" && req.method === "GET") {
+        return appKit.sendJson(res, 200, { ok: true, ...listBlinkAssets({ blinkAssetsDir, basePath }) }, { req });
+      }
+
+      if (p === "/api/2d-library" && req.method === "GET") {
+        return appKit.sendJson(res, 200, listShared2dLibrary({ blinkAssetsDir, basePath }), { req });
+      }
+
+      const exportSharedMatch = p.match(/^\/api\/projects\/([^/]+)\/export-shared-assets$/);
+      if (exportSharedMatch && req.method === "POST") {
+        const projectId = sanitizeId(decodeURIComponent(exportSharedMatch[1]), "projectId");
+        const proj = store.getProject(projectId);
+        if (!proj) return appKit.sendJson(res, 404, { ok: false, error: "Project not found" }, { req });
+        const body = await appKit.readJsonBody(req, 64 * 1024).catch(() => ({}));
+        const result = exportProjectAssetsToSharedLibrary({
+          projectAssetsDir: proj.assetsDir,
+          projectId: proj.id,
+          blinkAssetsDir,
+          syncToBlink: Boolean(body && body.syncToBlink),
+          overwrite: Boolean(body && body.overwrite),
+        });
+        return appKit.sendJson(res, 200, result, { req });
+      }
+
+      if (p === "/api/manual/blink-animation-lab/sync" && req.method === "POST") {
+        const result = syncBlinkAnimationLab({ store, blinkAssetsDir });
+        return appKit.sendJson(res, 200, result, { req });
+      }
+
+      const blinkFileMatch = p.match(/^\/api\/manual\/blink-assets\/file\/(.+)$/);
+      if (blinkFileMatch && (req.method === "GET" || req.method === "HEAD")) {
+        const safePath = resolveSafeBlinkAssetPath(blinkFileMatch[1], blinkAssetsDir);
+        if (!safePath) return appKit.sendJson(res, 400, { ok: false, error: "Invalid Blink asset path" }, { req });
+        return serveFileWithRange(safePath, req, res);
+      }
+
+      const blinkImportMatch = p.match(/^\/api\/projects\/([^/]+)\/manual\/import-blink-asset$/);
+      if (blinkImportMatch && req.method === "POST") {
+        const projectId = sanitizeId(decodeURIComponent(blinkImportMatch[1]), "projectId");
+        const proj = store.getProject(projectId);
+        if (!proj) return appKit.sendJson(res, 404, { ok: false, error: "Project not found" }, { req });
+        const body = await appKit.readJsonBody(req, 512 * 1024);
+        const imported = importBlinkAssetToProject({
+          projectAssetsDir: proj.assetsDir,
+          assetType: body.assetType,
+          relPath: body.relPath || "",
+          rigId: body.rigId || "",
+          targetName: body.targetName || "",
+          createSceneMap: Boolean(body.createSceneMap),
+          format: (proj.storyboard && proj.storyboard.format) || "16:9",
+          blinkAssetsDir,
+        });
+        return appKit.sendJson(res, 201, { ok: true, projectId, imported }, { req });
+      }
+
+      const manualOvSceneMatch = p.match(/^\/api\/projects\/([^/]+)\/manual\/overrides\/([^/]+)$/);
+      if (manualOvSceneMatch) {
+        const projectId = sanitizeId(decodeURIComponent(manualOvSceneMatch[1]), "projectId");
+        const sceneId = decodeURIComponent(manualOvSceneMatch[2]);
+        const proj = store.getProject(projectId);
+        if (!proj) return appKit.sendJson(res, 404, { ok: false, error: "Project not found" }, { req });
+        if (req.method === "GET") {
+          const overrides = store.getAnimationOverrides(projectId);
+          return appKit.sendJson(res, 200, { ok: true, projectId, sceneId, sceneOverrides: resolveEffectiveSceneOverrides(overrides, sceneId) }, { req });
+        }
+        if (req.method === "PUT") {
+          const body = await appKit.readJsonBody(req, 2 * 1024 * 1024);
+          const patch = body && body.sceneOverrides !== undefined ? body.sceneOverrides : body;
+          const overrides = store.saveSceneAnimationOverrides(projectId, sceneId, patch);
+          return appKit.sendJson(res, 200, { ok: true, projectId, sceneId, overrides, sceneOverrides: resolveEffectiveSceneOverrides(overrides, sceneId) }, { req });
+        }
+        if (req.method === "DELETE") {
+          const overrides = store.saveSceneAnimationOverrides(projectId, sceneId, null);
+          return appKit.sendJson(res, 200, { ok: true, projectId, sceneId, overrides, sceneOverrides: resolveEffectiveSceneOverrides(overrides, sceneId) }, { req });
+        }
+      }
+
+      const manualOvMatch = p.match(/^\/api\/projects\/([^/]+)\/manual\/overrides$/);
+      if (manualOvMatch) {
+        const projectId = sanitizeId(decodeURIComponent(manualOvMatch[1]), "projectId");
+        const proj = store.getProject(projectId);
+        if (!proj) return appKit.sendJson(res, 404, { ok: false, error: "Project not found" }, { req });
+        if (req.method === "GET") {
+          return appKit.sendJson(res, 200, { ok: true, projectId, overrides: store.getAnimationOverrides(projectId) }, { req });
+        }
+        if (req.method === "PUT") {
+          const body = await appKit.readJsonBody(req, 4 * 1024 * 1024);
+          const nextOv = body && body.overrides && typeof body.overrides === "object" ? body.overrides : body;
+          const overrides = store.saveAnimationOverrides(projectId, nextOv);
+          return appKit.sendJson(res, 200, { ok: true, projectId, overrides }, { req });
+        }
+      }
+
+      const manualAudioMatch = p.match(/^\/api\/projects\/([^/]+)\/audio\/([a-f0-9]{16,64})\.wav$/i);
+      if (manualAudioMatch && (req.method === "GET" || req.method === "HEAD")) {
+        const projectId = sanitizeId(decodeURIComponent(manualAudioMatch[1]), "projectId");
+        const proj = store.getProject(projectId);
+        if (!proj) return appKit.sendJson(res, 404, { ok: false, error: "Project not found" }, { req });
+        const wavPath = path.join(proj.audioCacheDir, `${manualAudioMatch[2]}.wav`);
+        if (!fs.existsSync(wavPath)) return appKit.sendJson(res, 404, { ok: false, error: "Cached audio not found" }, { req });
+        return serveFileWithRange(wavPath, req, res);
+      }
+
+      const manualSceneCacheMatch = p.match(/^\/api\/projects\/([^/]+)\/cache\/scene\/([a-f0-9]{16,64})\.mp4$/i);
+      if (manualSceneCacheMatch && (req.method === "GET" || req.method === "HEAD")) {
+        const projectId = sanitizeId(decodeURIComponent(manualSceneCacheMatch[1]), "projectId");
+        const proj = store.getProject(projectId);
+        if (!proj) return appKit.sendJson(res, 404, { ok: false, error: "Project not found" }, { req });
+        const mp4Path = path.join(proj.sceneCacheDir, `${manualSceneCacheMatch[2]}.mp4`);
+        if (!fs.existsSync(mp4Path)) return appKit.sendJson(res, 404, { ok: false, error: "Cached scene clip not found" }, { req });
+        return serveFileWithRange(mp4Path, req, res);
+      }
+
+      const manualCtxMatch = p.match(/^\/api\/projects\/([^/]+)\/manual\/scene-context\/([^/]+)$/);
+      if (manualCtxMatch && req.method === "GET") {
+        const projectId = sanitizeId(decodeURIComponent(manualCtxMatch[1]), "projectId");
+        const sceneId = decodeURIComponent(manualCtxMatch[2]);
+        const proj = store.getProject(projectId);
+        if (!proj || !proj.storyboard) return appKit.sendJson(res, 404, { ok: false, error: "Project not found" }, { req });
+        const sc = (proj.storyboard.scenes || []).find((s) => s && s.id === sceneId);
+        if (!sc) return appKit.sendJson(res, 404, { ok: false, error: `Scene '${sceneId}' not found` }, { req });
+        const { timeline, alignByScene } = loadAlignByScene(proj);
+        const tlEntry = timeline.find((t) => t && t.sceneId === sceneId) || null;
+        const estWords = String(sc.narration || "").replace(/\[[^\]]+\]/g, " ").trim().split(/\s+/).filter(Boolean).length;
+        const durationSec =
+          tlEntry && Number(tlEntry.durationSec) > 0
+            ? Number(tlEntry.durationSec)
+            : Number(sc.visual && sc.visual.durationSec) || Math.max(2.5, Number((estWords / 2.6).toFixed(2)));
+        let audioUrl = "";
+        let envelope = [];
+        if (tlEntry && tlEntry.audioHash && proj.audioCacheDir) {
+          const wavPath = path.join(proj.audioCacheDir, `${tlEntry.audioHash}.wav`);
+          if (fs.existsSync(wavPath)) {
+            audioUrl = `${basePath}/api/projects/${encodeURIComponent(projectId)}/audio/${tlEntry.audioHash}.wav`;
+            try {
+              envelope = computeAudioEnvelope(wavPath, Number(proj.storyboard.fps) || 30, durationSec);
+            } catch {}
+          }
+        }
+        const projectOv = store.getAnimationOverrides(projectId);
+        const sceneOverrides = projectOv ? resolveEffectiveSceneOverrides(projectOv, sceneId) : null;
+        const manualSpec = store.getManualScene(projectId, sceneId);
+        return appKit.sendJson(
+          res,
+          200,
+          {
+            ok: true,
+            projectId,
+            sceneId,
+            scene: sc,
+            durationSec,
+            audioUrl,
+            words: alignByScene[sceneId] || [],
+            envelope,
+            sceneOverrides,
+            manualSpec,
+            rigs: listProjectRigs(proj),
+            maps: listProjectMaps(proj),
+          },
+          { req }
+        );
+      }
+
+      const manualRigsListMatch = p.match(/^\/api\/projects\/([^/]+)\/manual\/rigs$/);
+      if (manualRigsListMatch && req.method === "GET") {
+        const projectId = sanitizeId(decodeURIComponent(manualRigsListMatch[1]), "projectId");
+        const proj = store.getProject(projectId);
+        if (!proj) return appKit.sendJson(res, 404, { ok: false, error: "Project not found" }, { req });
+        return appKit.sendJson(res, 200, { ok: true, projectId, rigs: listProjectRigs(proj) }, { req });
+      }
+
+      const manualRigItemMatch = p.match(/^\/api\/projects\/([^/]+)\/manual\/rigs\/(.+)$/);
+      if (manualRigItemMatch) {
+        const projectId = sanitizeId(decodeURIComponent(manualRigItemMatch[1]), "projectId");
+        const proj = store.getProject(projectId);
+        if (!proj) return appKit.sendJson(res, 404, { ok: false, error: "Project not found" }, { req });
+        const safePath = resolveSafeSubpath(proj.assetsDir, manualRigItemMatch[2]);
+        if (!safePath || !/\.json$/i.test(safePath)) {
+          return appKit.sendJson(res, 400, { ok: false, error: "Invalid rig manifest path" }, { req });
+        }
+        if (req.method === "GET") {
+          if (!fs.existsSync(safePath)) return appKit.sendJson(res, 404, { ok: false, error: "Rig manifest not found" }, { req });
+          const manifest = JSON.parse(fs.readFileSync(safePath, "utf8"));
+          return appKit.sendJson(res, 200, { ok: true, relPath: path.relative(proj.assetsDir, safePath).split(path.sep).join("/"), manifest, validation: validateRigManifest(manifest) }, { req });
+        }
+        if (req.method === "PUT") {
+          const body = await appKit.readJsonBody(req, 4 * 1024 * 1024);
+          const manifest = body && body.manifest && typeof body.manifest === "object" ? body.manifest : body;
+          const validation = validateRigManifest(manifest);
+          if (!validation.ok) {
+            return appKit.sendJson(res, 400, { ok: false, error: "Rig manifest failed validation", validation }, { req });
+          }
+          fs.mkdirSync(path.dirname(safePath), { recursive: true });
+          const tmp = `${safePath}.tmp-${process.pid}-${Date.now()}`;
+          fs.writeFileSync(tmp, JSON.stringify(manifest, null, 2) + "\n", "utf8");
+          fs.renameSync(tmp, safePath);
+          return appKit.sendJson(res, 200, { ok: true, relPath: path.relative(proj.assetsDir, safePath).split(path.sep).join("/"), manifest, validation }, { req });
+        }
+      }
+
+      const sliceRigMatch = p.match(/^\/api\/projects\/([^/]+)\/manual\/slice-rig$/);
+      if (sliceRigMatch && req.method === "POST") {
+        const projectId = sanitizeId(decodeURIComponent(sliceRigMatch[1]), "projectId");
+        const proj = store.getProject(projectId);
+        if (!proj) return appKit.sendJson(res, 404, { ok: false, error: "Project not found" }, { req });
+        const body = await appKit.readJsonBody(req, 25 * 1024 * 1024);
+        const family = String(body.family || "quadruped").trim();
+        const rigName = sanitizeId(body.name || "custom-rig", "name").toLowerCase();
+        const facing = body.facing === "left" ? "left" : "right";
+        let inputAbs = "";
+        if (body.imageBase64) {
+          const rawB64 = String(body.imageBase64).replace(/^data:[^;]+;base64,/, "");
+          const fname = path.basename(String(body.filename || `${rigName}-sheet.png`)).replace(/[^a-zA-Z0-9._-]+/g, "-");
+          const saved = store.saveNestedAsset(projectId, `raw/${fname}`, Buffer.from(rawB64, "base64"));
+          inputAbs = saved.path;
+        } else if (body.inputRelPath) {
+          const safeIn = resolveSafeSubpath(proj.assetsDir, body.inputRelPath);
+          if (!safeIn || !fs.existsSync(safeIn)) {
+            return appKit.sendJson(res, 404, { ok: false, error: "Input anatomy sheet not found" }, { req });
+          }
+          inputAbs = safeIn;
+        } else {
+          return appKit.sendJson(res, 400, { ok: false, error: "Provide inputRelPath or imageBase64" }, { req });
+        }
+        const outDir = path.join(proj.assetsDir, "rigs");
+        fs.mkdirSync(outDir, { recursive: true });
+        const args = [
+          path.join(__dirname, "scripts", "anatomy-slicer.py"),
+          "--input", inputAbs,
+          "--family", family,
+          "--out-dir", outDir,
+          "--name", rigName,
+          "--facing", facing,
+        ];
+        if (body.spec && typeof body.spec === "object") {
+          const specTmp = path.join(outDir, `${rigName}.spec.tmp.json`);
+          fs.writeFileSync(specTmp, JSON.stringify(body.spec), "utf8");
+          args.push("--spec", specTmp);
+          try {
+            await execFileAsync("python3", args);
+          } finally {
+            try { fs.unlinkSync(specTmp); } catch {}
+          }
+        } else {
+          await execFileAsync("python3", args);
+        }
+        const rigRelPath = `rigs/${rigName}-rig.json`;
+        const qaRelPath = `rigs/${rigName}-rig-qa.png`;
+        const manifest = JSON.parse(fs.readFileSync(path.join(proj.assetsDir, rigRelPath), "utf8"));
+        const validation = validateRigManifest(manifest);
+        return appKit.sendJson(
+          res,
+          201,
+          {
+            ok: true,
+            rigRelPath,
+            qaRelPath,
+            qaUrl: `${basePath}/api/projects/${encodeURIComponent(projectId)}/assets/${qaRelPath}`,
+            manifest,
+            validation,
+          },
+          { req }
+        );
+      }
+
+      const manualMapsListMatch = p.match(/^\/api\/projects\/([^/]+)\/manual\/maps$/);
+      if (manualMapsListMatch && req.method === "GET") {
+        const projectId = sanitizeId(decodeURIComponent(manualMapsListMatch[1]), "projectId");
+        const proj = store.getProject(projectId);
+        if (!proj) return appKit.sendJson(res, 404, { ok: false, error: "Project not found" }, { req });
+        return appKit.sendJson(res, 200, { ok: true, projectId, maps: listProjectMaps(proj) }, { req });
+      }
+
+      const manualMapItemMatch = p.match(/^\/api\/projects\/([^/]+)\/manual\/maps\/(.+)$/);
+      if (manualMapItemMatch) {
+        const projectId = sanitizeId(decodeURIComponent(manualMapItemMatch[1]), "projectId");
+        const proj = store.getProject(projectId);
+        if (!proj) return appKit.sendJson(res, 404, { ok: false, error: "Project not found" }, { req });
+        const safePath = resolveSafeSubpath(proj.assetsDir, manualMapItemMatch[2]);
+        if (!safePath || !/\.json$/i.test(safePath)) {
+          return appKit.sendJson(res, 400, { ok: false, error: "Invalid scene map path" }, { req });
+        }
+        if (req.method === "GET") {
+          if (!fs.existsSync(safePath)) return appKit.sendJson(res, 404, { ok: false, error: "Scene map not found" }, { req });
+          const map = JSON.parse(fs.readFileSync(safePath, "utf8"));
+          return appKit.sendJson(res, 200, { ok: true, relPath: path.relative(proj.assetsDir, safePath).split(path.sep).join("/"), map }, { req });
+        }
+        if (req.method === "PUT") {
+          const body = await appKit.readJsonBody(req, 4 * 1024 * 1024);
+          const map = body && body.map && typeof body.map === "object" ? body.map : body;
+          fs.mkdirSync(path.dirname(safePath), { recursive: true });
+          const tmp = `${safePath}.tmp-${process.pid}-${Date.now()}`;
+          fs.writeFileSync(tmp, JSON.stringify(map, null, 2) + "\n", "utf8");
+          fs.renameSync(tmp, safePath);
+          return appKit.sendJson(res, 200, { ok: true, relPath: path.relative(proj.assetsDir, safePath).split(path.sep).join("/"), map }, { req });
+        }
+      }
+
+      const sliceSceneMatch = p.match(/^\/api\/projects\/([^/]+)\/manual\/slice-scene$/);
+      if (sliceSceneMatch && req.method === "POST") {
+        const projectId = sanitizeId(decodeURIComponent(sliceSceneMatch[1]), "projectId");
+        const proj = store.getProject(projectId);
+        if (!proj) return appKit.sendJson(res, 404, { ok: false, error: "Project not found" }, { req });
+        const body = await appKit.readJsonBody(req, 25 * 1024 * 1024);
+        const mapName = sanitizeId(body.name || "custom-stage", "name").toLowerCase();
+        let inputAbs = "";
+        if (body.imageBase64) {
+          const rawB64 = String(body.imageBase64).replace(/^data:[^;]+;base64,/, "");
+          const fname = path.basename(String(body.filename || `${mapName}-bg.jpg`)).replace(/[^a-zA-Z0-9._-]+/g, "-");
+          const saved = store.saveNestedAsset(projectId, `raw/${fname}`, Buffer.from(rawB64, "base64"));
+          inputAbs = saved.path;
+        } else if (body.inputRelPath) {
+          const safeIn = resolveSafeSubpath(proj.assetsDir, body.inputRelPath);
+          if (!safeIn || !fs.existsSync(safeIn)) {
+            return appKit.sendJson(res, 404, { ok: false, error: "Input backdrop image not found" }, { req });
+          }
+          inputAbs = safeIn;
+        } else {
+          return appKit.sendJson(res, 400, { ok: false, error: "Provide inputRelPath or imageBase64" }, { req });
+        }
+        const outDir = path.join(proj.assetsDir, "scene-maps");
+        fs.mkdirSync(outDir, { recursive: true });
+        const isPortrait = (proj.storyboard && proj.storyboard.format) === "9:16";
+        const defaultSpec = {
+          logicalSize: isPortrait ? [720, 1280] : [1280, 720],
+          biome: (body.spec && body.spec.biome) || body.biome || "forest-floor",
+          walkableFloor: {
+            yMinNorm: isPortrait ? 0.56 : 0.62,
+            yMaxNorm: isPortrait ? 0.72 : 0.84,
+            defaultFootYNorm: isPortrait ? 0.66 : 0.76,
+            xMinNorm: 0.06,
+            xMaxNorm: 0.94,
+            perspectiveScaleTop: 0.92,
+            perspectiveScaleBottom: 1.06,
+          },
+          walls: { leftXNorm: 0.04, rightXNorm: 0.96 },
+          occluders: [],
+          anchors: {},
+        };
+        const mergedSpec = { ...defaultSpec, ...(body.spec && typeof body.spec === "object" ? body.spec : {}) };
+        const specTmp = path.join(outDir, `${mapName}.spec.tmp.json`);
+        fs.writeFileSync(specTmp, JSON.stringify(mergedSpec), "utf8");
+        try {
+          await execFileAsync("python3", [
+            path.join(__dirname, "scripts", "scene-slicer.py"),
+            "--input", inputAbs,
+            "--spec", specTmp,
+            "--out-dir", outDir,
+            "--name", mapName,
+          ]);
+        } finally {
+          try { fs.unlinkSync(specTmp); } catch {}
+        }
+        const mapRelPath = `scene-maps/${mapName}-map.json`;
+        const farRelPath = `scene-maps/${mapName}-far.jpg`;
+        const occluderRelPath = `scene-maps/${mapName}-occluder-fg.png`;
+        const qaRelPath = `scene-maps/${mapName}-map-qa.png`;
+        const map = JSON.parse(fs.readFileSync(path.join(proj.assetsDir, mapRelPath), "utf8"));
+        return appKit.sendJson(
+          res,
+          201,
+          {
+            ok: true,
+            mapRelPath,
+            farRelPath,
+            occluderRelPath,
+            qaRelPath,
+            qaUrl: `${basePath}/api/projects/${encodeURIComponent(projectId)}/assets/${qaRelPath}`,
+            map,
+          },
+          { req }
+        );
+      }
+
+      const manualScenesMatch = p.match(/^\/api\/projects\/([^/]+)\/manual\/scenes$/);
+      if (manualScenesMatch) {
+        const projectId = sanitizeId(decodeURIComponent(manualScenesMatch[1]), "projectId");
+        const proj = store.getProject(projectId);
+        if (!proj || !proj.storyboard) return appKit.sendJson(res, 404, { ok: false, error: "Project not found" }, { req });
+        if (req.method === "GET") {
+          return appKit.sendJson(res, 200, { ok: true, projectId, scenes: store.listManualScenes(projectId) }, { req });
+        }
+        if (req.method === "POST") {
+          const body = await appKit.readJsonBody(req, 4 * 1024 * 1024);
+          let rawSpec = body && body.spec && typeof body.spec === "object" ? { ...body.spec } : { ...(body || {}) };
+          const preset = body && body.presetId ? MANUAL_SCENE_PRESETS.find((pr) => pr.id === body.presetId) : null;
+          if (preset) {
+            rawSpec = {
+              ...preset.spec,
+              ...rawSpec,
+              backdrop: { ...preset.spec.backdrop, ...(rawSpec.backdrop || {}) },
+              cadence: { ...preset.spec.cadence, ...(rawSpec.cadence || {}) },
+              camera: { ...preset.spec.camera, ...(rawSpec.camera || {}) },
+              fx: { ...preset.spec.fx, ...(rawSpec.fx || {}) },
+              actors: Array.isArray(rawSpec.actors) && rawSpec.actors.length ? rawSpec.actors : preset.spec.actors,
+              props: Array.isArray(rawSpec.props) && rawSpec.props.length ? rawSpec.props : preset.spec.props,
+            };
+            if (body.autoImport !== false && Array.isArray(preset.blinkImports)) {
+              for (const imp of preset.blinkImports) {
+                importBlinkAssetToProject({
+                  projectAssetsDir: proj.assetsDir,
+                  assetType: imp.assetType,
+                  relPath: imp.relPath || "",
+                  rigId: imp.rigId || "",
+                  createSceneMap: Boolean(imp.createSceneMap),
+                  format: proj.storyboard.format || "16:9",
+                  blinkAssetsDir,
+                });
+              }
+            }
+          }
+          const spec = normalizeManualSceneSpec(rawSpec, { defaultFormat: proj.storyboard.format || "16:9" });
+          const rigsByRelPath = {};
+          for (const actor of spec.actors) {
+            if (actor.kind === "rig" && actor.rigRelPath) {
+              const safeRig = resolveSafeSubpath(proj.assetsDir, actor.rigRelPath);
+              if (safeRig && fs.existsSync(safeRig)) {
+                try {
+                  rigsByRelPath[actor.rigRelPath] = JSON.parse(fs.readFileSync(safeRig, "utf8"));
+                } catch {}
+              }
+            }
+          }
+          let sceneMap = null;
+          if (spec.backdrop.mode === "map" && spec.backdrop.mapRelPath) {
+            const safeMap = resolveSafeSubpath(proj.assetsDir, spec.backdrop.mapRelPath);
+            if (safeMap && fs.existsSync(safeMap)) {
+              try {
+                sceneMap = JSON.parse(fs.readFileSync(safeMap, "utf8"));
+              } catch {}
+            }
+          }
+          const html = buildManualSceneHtml(spec, { rigsByRelPath, sceneMap });
+          const htmlSrc = `manual-${spec.sceneId}.html`;
+          fs.mkdirSync(proj.assetsDir, { recursive: true });
+          fs.writeFileSync(path.join(proj.assetsDir, htmlSrc), html, "utf8");
+          const savedSpec = store.saveManualScene(projectId, spec.sceneId, spec);
+
+          const sb = { ...proj.storyboard, scenes: Array.isArray(proj.storyboard.scenes) ? proj.storyboard.scenes.slice() : [] };
+          const sceneEntry = {
+            id: spec.sceneId,
+            chapter: spec.title,
+            narration: spec.narration,
+            visual: {
+              type: "motion-html",
+              htmlSrc,
+              durationSec: spec.durationSec,
+            },
+          };
+          const existingIdx = sb.scenes.findIndex((s) => s && s.id === spec.sceneId);
+          if (existingIdx >= 0) sb.scenes[existingIdx] = { ...sb.scenes[existingIdx], ...sceneEntry };
+          else sb.scenes.push(sceneEntry);
+          const updatedSb = store.saveStoryboard(projectId, sb);
+          return appKit.sendJson(
+            res,
+            201,
+            { ok: true, projectId, sceneId: spec.sceneId, htmlSrc, spec: savedSpec, storyboard: updatedSb },
+            { req }
+          );
+        }
+      }
+
+      const manualSceneRenderMatch = p.match(/^\/api\/projects\/([^/]+)\/manual\/scenes\/([^/]+)\/render$/);
+      if (manualSceneRenderMatch && req.method === "POST") {
+        const projectId = sanitizeId(decodeURIComponent(manualSceneRenderMatch[1]), "projectId");
+        const sceneId = decodeURIComponent(manualSceneRenderMatch[2]);
+        const proj = store.getProject(projectId);
+        if (!proj || !proj.storyboard) return appKit.sendJson(res, 404, { ok: false, error: "Project not found" }, { req });
+        const sc = (proj.storyboard.scenes || []).find((s) => s && s.id === sceneId);
+        if (!sc) return appKit.sendJson(res, 404, { ok: false, error: `Scene '${sceneId}' not found` }, { req });
+        const body = await appKit.readJsonBody(req).catch(() => ({}));
+        const sb = proj.storyboard;
+        const isPortrait = sb.format === "9:16";
+        const width = isPortrait ? 720 : 1280;
+        const height = isPortrait ? 1280 : 720;
+        const fps = Number(sb.fps) || 30;
+        const { timeline, alignByScene } = loadAlignByScene(proj);
+        const tlEntry = timeline.find((t) => t && t.sceneId === sceneId) || null;
+        const durationSec = Number(body.durationSec) || (tlEntry && Number(tlEntry.durationSec)) || Number(sc.visual && sc.visual.durationSec) || 5;
+        const projectOv = store.getAnimationOverrides(projectId);
+        const sceneOverrides = projectOv ? resolveEffectiveSceneOverrides(projectOv, sceneId) : null;
+        const visualHash = sha256Json({
+          sceneId,
+          visual: sc.visual || {},
+          width,
+          height,
+          fps,
+          durationSec: Number(durationSec.toFixed(2)),
+          animationOverridesHash: sceneOverrides ? sha256Json(sceneOverrides) : null,
+        });
+        fs.mkdirSync(proj.sceneCacheDir, { recursive: true });
+        const outMp4 = path.join(proj.sceneCacheDir, `${visualHash}.mp4`);
+        let cached = true;
+        if (body.force || !fs.existsSync(outMp4)) {
+          cached = false;
+          const workDir = path.join(proj.dir, "cache", "work", `manual-${sceneId}-${Date.now()}`);
+          fs.mkdirSync(workDir, { recursive: true });
+          try {
+            await renderer.renderSceneVisual({
+              visual: sc.visual || {},
+              durationSec,
+              width,
+              height,
+              fps,
+              outMp4,
+              accent: (sb.thumbnail && sb.thumbnail.accent) || "#ef4444",
+              assetsDir: proj.assetsDir,
+              workDir,
+              words: alignByScene[sceneId] || [],
+              brand: getCreatorBrand(proj),
+              animationOverrides: sceneOverrides,
+            });
+          } finally {
+            try { fs.rmSync(workDir, { recursive: true, force: true }); } catch {}
+          }
+        }
+        return appKit.sendJson(
+          res,
+          200,
+          {
+            ok: true,
+            projectId,
+            sceneId,
+            visualHash,
+            cached,
+            durationSec,
+            videoUrl: `${basePath}/api/projects/${encodeURIComponent(projectId)}/cache/scene/${visualHash}.mp4`,
+          },
+          { req }
+        );
+      }
+
+      // --- Motion Reference Library APIs ---
+      if (p === "/api/motion-refs" && req.method === "GET") {
+        const q = urlObj.searchParams.get("q") || "";
+        const family = urlObj.searchParams.get("family") || "";
+        const items = motionRefLib.listReferences({ q, family });
+        return appKit.sendJson(res, 200, { ok: true, items }, { req });
+      }
+
+      // --- 12-Frame Cel Sheet Factory & Arcade Slop APIs ---
+      if (p === "/api/animation-graph" && req.method === "GET") {
+        const celShared = loadShared("cel-sheet");
+        const data = celShared.analyzeAnimationStack({
+          celStoreRoot: celSlopEngine.DEFAULT_CEL_ROOT,
+          motionRefsRoot: path.join(store.rootDir, "motion-references"),
+          motionClipsDir: path.join(__dirname, "assets", "motion-clips"),
+          omniLibraryRoot: path.join(store.rootDir, "omni-director-library"),
+        });
+        return appKit.sendJson(res, 200, data, { req });
+      }
+
+      if (p === "/api/cel-sheets" && req.method === "GET") {
+        const items = celSlopEngine.listCelSheets();
+        return appKit.sendJson(res, 200, { ok: true, count: items.length, items }, { req });
+      }
+
+      if (p === "/api/omni-directors" && req.method === "GET") {
+        const idxPath = path.join(store.rootDir, "omni-director-library", "index.json");
+        if (fs.existsSync(idxPath)) {
+          try {
+            const idx = JSON.parse(fs.readFileSync(idxPath, "utf8"));
+            return appKit.sendJson(res, 200, { ok: true, ...idx }, { req });
+          } catch (err) {
+            return appKit.sendJson(res, 500, { ok: false, error: err.message }, { req });
+          }
+        }
+        return appKit.sendJson(res, 200, { ok: true, completedCount: 0, entries: [] }, { req });
+      }
+
+      if (p.startsWith("/api/omni-directors/") && req.method === "GET") {
+        const rel = p.slice("/api/omni-directors/".length).split("/").map(decodeURIComponent);
+        const allowedFiles = new Set(["omni-ref-poses.png", "omni-director-ref.mp4", "director-profile.json"]);
+        if (rel.length === 2 && /^[a-z0-9-]+$/i.test(rel[0]) && allowedFiles.has(rel[1])) {
+          const libRoot = path.resolve(store.rootDir, "omni-director-library");
+          const full = path.resolve(libRoot, rel[0], rel[1]);
+          if (full.startsWith(libRoot + path.sep) && fs.existsSync(full) && fs.statSync(full).isFile()) {
+            const ext = path.extname(full).toLowerCase();
+            const ct = ext === ".png" ? "image/png" : ext === ".mp4" ? "video/mp4" : "application/json";
+            const stat = fs.statSync(full);
+            const range = req.headers.range;
+            if (ext === ".mp4" && range) {
+              const m = /^bytes=(\d+)-(\d*)$/.exec(String(range));
+              if (m) {
+                const start = Math.min(stat.size - 1, Number(m[1]));
+                const end = m[2] ? Math.min(stat.size - 1, Number(m[2])) : stat.size - 1;
+                if (start <= end) {
+                  res.writeHead(206, {
+                    "Content-Range": `bytes ${start}-${end}/${stat.size}`,
+                    "Accept-Ranges": "bytes",
+                    "Content-Length": end - start + 1,
+                    "Content-Type": ct,
+                    "Cache-Control": "no-cache",
+                  });
+                  fs.createReadStream(full, { start, end }).pipe(res);
+                  return;
+                }
+              }
+            }
+            res.writeHead(200, {
+              "Content-Type": ct,
+              "Content-Length": stat.size,
+              ...(ext === ".mp4" ? { "Accept-Ranges": "bytes" } : {}),
+              "Cache-Control": "no-cache",
+            });
+            fs.createReadStream(full).pipe(res);
+            return;
+          }
+        }
+        return appKit.sendJson(res, 404, { ok: false, error: "omni director asset not found" }, { req });
+      }
+
+      if (p.startsWith("/api/cel-sheets/") && req.method === "GET" && p !== "/api/cel-sheets/build-short") {
+        const rel = p.slice("/api/cel-sheets/".length).split("/").map(decodeURIComponent);
+        if (rel.length === 2 && /^[a-z0-9-]+$/i.test(rel[0]) && /^[a-z0-9._-]+$/i.test(rel[1])) {
+          const full = path.join(celSlopEngine.DEFAULT_CEL_ROOT, rel[0], rel[1]);
+          if (fs.existsSync(full) && fs.statSync(full).isFile()) {
+            const ext = path.extname(full).toLowerCase();
+            const ct = ext === ".png" ? "image/png" : ext === ".webp" ? "image/webp" : ext === ".json" ? "application/json" : "application/octet-stream";
+            res.writeHead(200, { "Content-Type": ct, "Cache-Control": "no-cache" });
+            fs.createReadStream(full).pipe(res);
+            return;
+          }
+        }
+        return appKit.sendJson(res, 404, { ok: false, error: "cel asset not found" }, { req });
+      }
+
+      if (p.startsWith("/shared-cel/") && req.method === "GET") {
+        const rel = decodeURIComponent(p.slice("/shared-cel/".length));
+        if (/^[a-z0-9._-]+$/i.test(rel) && /\.(js|json)$/i.test(rel)) {
+          const sharedCelDir = [
+            path.resolve(__dirname, "_shared", "cel-sheet"),
+            path.resolve(__dirname, "vendor", "pocket-cloud-sdk", "cel-sheet"),
+            path.resolve(__dirname, "..", "..", "shared", "cel-sheet"),
+          ].find((dir) => fs.existsSync(dir)) || path.resolve(__dirname, "..", "..", "shared", "cel-sheet");
+          const full = path.join(sharedCelDir, rel);
+          if (full.startsWith(sharedCelDir + path.sep) && fs.existsSync(full) && fs.statSync(full).isFile()) {
+            const ct = rel.endsWith(".json") ? "application/json" : "application/javascript; charset=utf-8";
+            res.writeHead(200, { "Content-Type": ct, "Cache-Control": "no-cache" });
+            fs.createReadStream(full).pipe(res);
+            return;
+          }
+        }
+        return appKit.sendJson(res, 404, { ok: false, error: "shared cel asset not found" }, { req });
+      }
+
+      if (p === "/api/cel-sheets/build-short" && req.method === "POST") {
+        const body = await appKit.readJsonBody(req, 512 * 1024);
+        const sb = celSlopEngine.buildCelSlopStoryboard(body || {});
+        const proj = store.createProject({ id: sb.id, title: sb.title, format: sb.format });
+        fs.mkdirSync(proj.assetsDir, { recursive: true });
+        for (const sc of sb.scenes) {
+          if (sc._stageHtml) {
+            const htmlName = (sc.visual && sc.visual.htmlSrc) || sc.htmlSrc;
+            fs.writeFileSync(path.join(proj.assetsDir, htmlName), sc._stageHtml, "utf8");
+            delete sc._stageHtml;
+          }
+        }
+        store.saveStoryboard(proj.id, sb);
+        return appKit.sendJson(res, 201, { ok: true, projectId: proj.id, sceneCount: sb.scenes.length, storyboard: sb }, { req });
+      }
+
+      if (p === "/api/motion-clips" && req.method === "GET") {
+        const items = motionSkeletonClip.listMotionClips({
+          family: urlObj.searchParams.get("family") || undefined,
+          action: urlObj.searchParams.get("action") || undefined,
+        });
+        return appKit.sendJson(res, 200, { ok: true, count: items.length, items }, { req });
+      }
+
+      if (p === "/api/motion-clips/import-bvh" && req.method === "POST") {
+        const body = await appKit.readJsonBody(req, 12 * 1024 * 1024);
+        if (!body || !body.bvhText) {
+          return appKit.sendJson(res, 400, { ok: false, error: "bvhText is required" }, { req });
+        }
+        const conv = importBvhToMotionClip(String(body.bvhText), {
+          clipId: body.clipId || "bvh-imported",
+          label: body.label || "BVH Imported Clip",
+          family: body.family || "hero_humanoid_25d",
+          action: body.action || "locomotion",
+          forwardAxis: body.forwardAxis || "auto",
+          trimStartSec: body.trimStartSec,
+          trimEndSec: body.trimEndSec,
+          loop: body.loop !== false,
+        });
+        const saved = motionSkeletonClip.saveMotionClip(conv.clip);
+        return appKit.sendJson(res, 201, { ok: true, clip: saved.clip, stats: conv.stats, warnings: conv.warnings }, { req });
+      }
+
+      if (p === "/api/motion-clips/extract-pose" && req.method === "POST") {
+        const body = await appKit.readJsonBody(req, 512 * 1024);
+        let videoPath = "";
+        if (body.refId) {
+          videoPath = motionRefLib.getClipPath(String(body.refId)) || "";
+        } else if (body.videoPath && fs.existsSync(String(body.videoPath))) {
+          videoPath = String(body.videoPath);
+        }
+        if (!videoPath) {
+          return appKit.sendJson(res, 404, { ok: false, error: "Reference clip or videoPath not found" }, { req });
+        }
+        const resPose = await extractPoseSkeletonFromVideo(videoPath, {
+          clipId: body.clipId || `pose-${Date.now()}`,
+          label: body.label || "Extracted Pose Clip",
+          action: body.action || "locomotion",
+          sourceRefId: body.refId || null,
+          roi: Array.isArray(body.roi) ? body.roi : null,
+          flipX: body.flipX,
+          extractFps: Number(body.extractFps) || 15,
+          maxFrames: Number(body.maxFrames) || 90,
+        });
+        if (!resPose.ok) {
+          return appKit.sendJson(res, 503, { ok: false, fallbackReason: resPose.fallbackReason }, { req });
+        }
+        const saved = motionSkeletonClip.saveMotionClip(resPose.clip);
+        return appKit.sendJson(res, 201, { ok: true, clip: saved.clip, stats: resPose.stats, warnings: resPose.warnings }, { req });
+      }
+
+      const clipGetMatch = p.match(/^\/api\/motion-clips\/([^/]+)$/);
+      if (clipGetMatch && req.method === "GET") {
+        const clipId = decodeURIComponent(clipGetMatch[1]);
+        const clip = motionSkeletonClip.loadMotionClip(clipId);
+        if (!clip) return appKit.sendJson(res, 404, { ok: false, error: "Motion clip not found" }, { req });
+        return appKit.sendJson(res, 200, { ok: true, clip }, { req });
+      }
+
+      if (p === "/api/motion-refs/search" && req.method === "POST") {
+        const body = await appKit.readJsonBody(req, 512 * 1024);
+        const out = await motionRefLib.searchMotionReferences({
+          query: body.query || "",
+          creature: body.creature || "",
+          action: body.action || "",
+          family: body.family || "",
+          limit: Math.max(1, Math.min(16, Number(body.limit) || 8)),
+        });
+        return appKit.sendJson(res, 200, out, { req });
+      }
+
+      if (p === "/api/motion-refs/import" && req.method === "POST") {
+        const ct = String((req.headers && req.headers["content-type"]) || "").toLowerCase();
+        if (!ct.includes("application/json")) {
+          const buf = await readBinaryBody(req, 25 * 1024 * 1024);
+          const filename = String(req.headers["x-filename"] || urlObj.searchParams.get("filename") || "clip.mp4");
+          const out = await motionRefLib.importMotionReference({
+            sourceType: "upload",
+            videoBuffer: buf,
+            filename,
+            label: urlObj.searchParams.get("label") || "",
+            creature: urlObj.searchParams.get("creature") || "",
+            action: urlObj.searchParams.get("action") || "",
+            family: urlObj.searchParams.get("family") || "",
+            trimStartSec: Number(urlObj.searchParams.get("trimStartSec")) || 0,
+            trimEndSec: urlObj.searchParams.get("trimEndSec") ? Number(urlObj.searchParams.get("trimEndSec")) : null,
+            flipRefX: urlObj.searchParams.get("flipRefX") === "1" || urlObj.searchParams.get("flipRefX") === "true",
+          });
+          return appKit.sendJson(res, 201, { ok: true, ...out }, { req });
+        }
+        const body = await appKit.readJsonBody(req, 36 * 1024 * 1024);
+        let localPath = "";
+        if (body.sourceType === "local-project" && body.projectId && body.relPath) {
+          const proj = store.getProject(sanitizeId(body.projectId, "projectId"));
+          if (!proj) return appKit.sendJson(res, 404, { ok: false, error: "Project not found" }, { req });
+          const safe = resolveSafeSubpath(proj.dir, body.relPath);
+          if (!safe || !fs.existsSync(safe)) {
+            return appKit.sendJson(res, 404, { ok: false, error: "Local project clip not found" }, { req });
+          }
+          localPath = safe;
+        }
+        const out = await motionRefLib.importMotionReference({
+          sourceType: body.sourceType || (body.url ? "url" : "upload"),
+          url: body.url || "",
+          videoBase64: body.videoBase64 || "",
+          filename: body.filename || "clip.mp4",
+          localPath,
+          label: body.label || "",
+          creature: body.creature || "",
+          action: body.action || "",
+          family: body.family || "",
+          license: body.license || "",
+          trimStartSec: body.trimStartSec !== undefined ? Number(body.trimStartSec) : 0,
+          trimEndSec: body.trimEndSec !== undefined && body.trimEndSec !== "" && body.trimEndSec !== null ? Number(body.trimEndSec) : null,
+          roi: Array.isArray(body.roi) ? body.roi : null,
+          flipRefX: Boolean(body.flipRefX),
+          tags: Array.isArray(body.tags) ? body.tags : [],
+          ltxPrompt: body.ltxPrompt || "",
+          tier: body.tier || "local",
+        });
+        return appKit.sendJson(res, 201, { ok: true, ...out }, { req });
+      }
+
+      const mrefMediaMatch = p.match(/^\/api\/motion-refs\/([^/]+)\/(clip\.mp4|poster\.jpg)$/);
+      if (mrefMediaMatch && (req.method === "GET" || req.method === "HEAD")) {
+        const refId = decodeURIComponent(mrefMediaMatch[1]);
+        const kind = mrefMediaMatch[2];
+        const fp = kind === "clip.mp4" ? motionRefLib.getClipPath(refId) : motionRefLib.getPosterPath(refId);
+        if (!fp) return appKit.sendJson(res, 404, { ok: false, error: "Reference media not found" }, { req });
+        return serveFileWithRange(fp, req, res);
+      }
+
+      const mrefExtractMatch = p.match(/^\/api\/motion-refs\/([^/]+)\/extract$/);
+      if (mrefExtractMatch && req.method === "POST") {
+        const refId = decodeURIComponent(mrefExtractMatch[1]);
+        const body = await appKit.readJsonBody(req, 512 * 1024).catch(() => ({}));
+        const out = motionRefLib.reextractReference(refId, {
+          roi: Array.isArray(body.roi) ? body.roi : undefined,
+          flipRefX: body.flipRefX !== undefined ? Boolean(body.flipRefX) : undefined,
+          tier: body.tier || "local",
+          gpuAuto: Boolean(body.gpuAuto),
+          gpuHost: body.gpuHost || "",
+          sampleFps: Number(body.sampleFps) || 15,
+        });
+        return appKit.sendJson(res, 200, { ok: true, ...out }, { req });
+      }
+
+      const mrefItemMatch = p.match(/^\/api\/motion-refs\/([^/]+)$/);
+      if (mrefItemMatch) {
+        const refId = decodeURIComponent(mrefItemMatch[1]);
+        if (req.method === "GET") {
+          const item = motionRefLib.getReference(refId);
+          if (!item) return appKit.sendJson(res, 404, { ok: false, error: "Reference not found" }, { req });
+          return appKit.sendJson(res, 200, { ok: true, ...item }, { req });
+        }
+        if (req.method === "DELETE") {
+          const removed = motionRefLib.deleteReference(refId);
+          if (!removed) return appKit.sendJson(res, 404, { ok: false, error: "Reference not found" }, { req });
+          return appKit.sendJson(res, 200, { ok: true, deleted: refId }, { req });
+        }
+      }
+
+      // --- Motion Fit Evaluation, Auto-Optimization, Approval & Side-by-Side Export ---
+      const mfEvaluateMatch = p.match(/^\/api\/projects\/([^/]+)\/manual\/scenes\/([^/]+)\/motion-fit\/evaluate$/);
+      if (mfEvaluateMatch && req.method === "POST") {
+        const projectId = sanitizeId(decodeURIComponent(mfEvaluateMatch[1]), "projectId");
+        const sceneId = decodeURIComponent(mfEvaluateMatch[2]);
+        const proj = store.getProject(projectId);
+        if (!proj || !proj.storyboard) return appKit.sendJson(res, 404, { ok: false, error: "Project not found" }, { req });
+        const sc = (proj.storyboard.scenes || []).find((s) => s && s.id === sceneId);
+        if (!sc) return appKit.sendJson(res, 404, { ok: false, error: `Scene '${sceneId}' not found` }, { req });
+        const body = await appKit.readJsonBody(req, 2 * 1024 * 1024);
+        const actorId = String(body.actorId || "").trim();
+        const refId = String(body.refId || "").trim();
+        if (!actorId || !refId) return appKit.sendJson(res, 400, { ok: false, error: "actorId and refId are required" }, { req });
+        const ref = motionRefLib.getReference(refId);
+        if (!ref || !ref.curves) return appKit.sendJson(res, 404, { ok: false, error: `Motion reference '${refId}' not found` }, { req });
+        const projectOv = store.getAnimationOverrides(projectId);
+        const candidateOv = body.sceneOverrides
+          ? normalizeSceneOverrides(body.sceneOverrides) || {}
+          : (projectOv ? resolveEffectiveSceneOverrides(projectOv, sceneId) || {} : {});
+
+        if (opts.evaluateCandidateFn) {
+          const evalOut = await opts.evaluateCandidateFn(candidateOv, { projectId, sceneId, actorId, refId });
+          const rigCurves = evalOut && evalOut.curves ? evalOut.curves : evalOut;
+          const scored = scoreMotionFit(ref.curves, rigCurves, {
+            physicsSamples: (evalOut && evalOut.physicsSamples) || [],
+            actorMeta: (evalOut && evalOut.actorMeta) || { actorId },
+          });
+          return appKit.sendJson(res, 200, { ok: true, projectId, sceneId, actorId, refId, ...scored, rigCurves }, { req });
+        }
+
+        const isPortrait = proj.storyboard.format === "9:16";
+        const previewUrl = resolveLocalLoopbackPreviewUrl(projectId, sceneId);
+        const fit = await optimizeActorMotionFit({
+          refCurves: ref.curves,
+          actorId,
+          family: body.family || "quadruped",
+          baseSceneOverrides: candidateOv,
+          maxIterations: 8,
+          previewUrl,
+          width: isPortrait ? 720 : 1280,
+          height: isPortrait ? 1280 : 720,
+          durationSec: Number(sc.visual && sc.visual.durationSec) || 5,
+          knobGroups: [],
+          getBrowserFn: renderer && typeof renderer.getBrowser === "function" ? () => renderer.getBrowser() : null,
+        });
+        return appKit.sendJson(res, 200, { ok: true, projectId, sceneId, actorId, refId, ...fit.baseline, rigCurves: fit.baseline.curves }, { req });
+      }
+
+      const mfOptimizeMatch = p.match(/^\/api\/projects\/([^/]+)\/manual\/scenes\/([^/]+)\/motion-fit\/optimize$/);
+      if (mfOptimizeMatch && req.method === "POST") {
+        const projectId = sanitizeId(decodeURIComponent(mfOptimizeMatch[1]), "projectId");
+        const sceneId = decodeURIComponent(mfOptimizeMatch[2]);
+        const proj = store.getProject(projectId);
+        if (!proj || !proj.storyboard) return appKit.sendJson(res, 404, { ok: false, error: "Project not found" }, { req });
+        const sc = (proj.storyboard.scenes || []).find((s) => s && s.id === sceneId);
+        if (!sc) return appKit.sendJson(res, 404, { ok: false, error: `Scene '${sceneId}' not found` }, { req });
+        const body = await appKit.readJsonBody(req, 2 * 1024 * 1024);
+        const actorId = String(body.actorId || "").trim();
+        const refId = String(body.refId || "").trim();
+        if (!actorId || !refId) return appKit.sendJson(res, 400, { ok: false, error: "actorId and refId are required" }, { req });
+        const ref = motionRefLib.getReference(refId);
+        if (!ref || !ref.curves) return appKit.sendJson(res, 404, { ok: false, error: `Motion reference '${refId}' not found` }, { req });
+
+        const projectOv = store.getAnimationOverrides(projectId);
+        const baseSceneOverrides = body.sceneOverrides
+          ? normalizeSceneOverrides(body.sceneOverrides) || {}
+          : (projectOv ? resolveEffectiveSceneOverrides(projectOv, sceneId) || {} : {});
+        const isPortrait = proj.storyboard.format === "9:16";
+        const previewUrl = resolveLocalLoopbackPreviewUrl(projectId, sceneId);
+        const maxIterations = Math.max(8, Math.min(200, Math.round(Number(body.maxIterations) || 60)));
+        const ac = new AbortController();
+        const job = createTrackedJob(motionFitJobs, {
+          kind: "motion-fit",
+          projectId,
+          sceneId,
+          actorId,
+          refId,
+          maxIterations,
+          progress: { iteration: 0, maxIterations, stage: "queued", baselineScore: 0, bestScore: 0, subScores: null },
+        });
+        job._abort = ac;
+
+        const runFit = async () => {
+          try {
+            const evalFn = opts.evaluateCandidateFn
+              ? (ov) => opts.evaluateCandidateFn(ov, { projectId, sceneId, actorId, refId })
+              : null;
+            const out = await optimizeActorMotionFit({
+              refCurves: ref.curves,
+              actorId,
+              family: body.family || ref.meta.family || "quadruped",
+              medium: body.medium || "",
+              kind: body.kind || "rig",
+              baseSceneOverrides,
+              knobGroups: Array.isArray(body.knobGroups) ? body.knobGroups : null,
+              allowCadenceTune: Boolean(body.allowCadenceTune),
+              maxIterations,
+              seed: Number(body.seed) || 2026,
+              previewUrl,
+              width: isPortrait ? 720 : 1280,
+              height: isPortrait ? 1280 : 720,
+              durationSec: Number(body.durationSec) || Number(sc.visual && sc.visual.durationSec) || 5,
+              sampleCount: Math.max(12, Math.min(60, Number(body.sampleCount) || 36)),
+              evaluateCandidateFn: evalFn,
+              getBrowserFn: renderer && typeof renderer.getBrowser === "function" ? () => renderer.getBrowser() : null,
+              signal: ac.signal,
+              onProgress: (pg) => {
+                job.progress = pg;
+                job.updatedAt = new Date().toISOString();
+              },
+            });
+            const saved = store.saveMotionFitSession(projectId, sceneId, actorId, {
+              refId,
+              refMeta: ref.meta,
+              refCurves: ref.curves,
+              baselineSceneOverrides: baseSceneOverrides,
+              ...out,
+              status: out.cancelled ? "cancelled" : "proposed",
+            });
+            job.status = out.cancelled ? "cancelled" : "done";
+            job.result = saved;
+            job.updatedAt = new Date().toISOString();
+            return saved;
+          } catch (err) {
+            job.status = "error";
+            job.error = err && err.message ? err.message : String(err);
+            job.updatedAt = new Date().toISOString();
+            throw err;
+          } finally {
+            delete job._abort;
+          }
+        };
+
+        if (body.sync === true) {
+          const saved = await runFit();
+          return appKit.sendJson(res, 200, { ok: true, jobId: job.id, status: job.status, result: saved }, { req });
+        }
+        runFit().catch(() => {});
+        return appKit.sendJson(res, 202, { ok: true, jobId: job.id, status: job.status, progress: job.progress }, { req });
+      }
+
+      const mfJobCancelMatch = p.match(/^\/api\/projects\/([^/]+)\/manual\/scenes\/([^/]+)\/motion-fit\/jobs\/([^/]+)\/cancel$/);
+      if (mfJobCancelMatch && req.method === "POST") {
+        const jobId = decodeURIComponent(mfJobCancelMatch[3]);
+        const job = motionFitJobs.get(jobId);
+        if (!job) return appKit.sendJson(res, 404, { ok: false, error: "Job not found" }, { req });
+        if (job._abort) job._abort.abort();
+        job.status = "cancelled";
+        job.updatedAt = new Date().toISOString();
+        return appKit.sendJson(res, 200, { ok: true, jobId, status: job.status }, { req });
+      }
+
+      const mfJobMatch = p.match(/^\/api\/projects\/([^/]+)\/manual\/scenes\/([^/]+)\/motion-fit\/jobs\/([^/]+)$/);
+      if (mfJobMatch && req.method === "GET") {
+        const jobId = decodeURIComponent(mfJobMatch[3]);
+        const job = motionFitJobs.get(jobId);
+        if (!job) return appKit.sendJson(res, 404, { ok: false, error: "Job not found" }, { req });
+        const { _abort, ...pubJob } = job;
+        return appKit.sendJson(res, 200, { ok: true, job: pubJob }, { req });
+      }
+
+      const mfLatestMatch = p.match(/^\/api\/projects\/([^/]+)\/manual\/scenes\/([^/]+)\/motion-fit\/latest$/);
+      if (mfLatestMatch && req.method === "GET") {
+        const projectId = sanitizeId(decodeURIComponent(mfLatestMatch[1]), "projectId");
+        const sceneId = decodeURIComponent(mfLatestMatch[2]);
+        const actorId = urlObj.searchParams.get("actorId") || "";
+        if (!actorId) return appKit.sendJson(res, 400, { ok: false, error: "actorId query param is required" }, { req });
+        const session = store.getMotionFitSession(projectId, sceneId, actorId);
+        return appKit.sendJson(res, 200, { ok: true, session }, { req });
+      }
+
+      const mfApproveMatch = p.match(/^\/api\/projects\/([^/]+)\/manual\/scenes\/([^/]+)\/motion-fit\/approve$/);
+      if (mfApproveMatch && req.method === "POST") {
+        const projectId = sanitizeId(decodeURIComponent(mfApproveMatch[1]), "projectId");
+        const sceneId = decodeURIComponent(mfApproveMatch[2]);
+        const proj = store.getProject(projectId);
+        if (!proj) return appKit.sendJson(res, 404, { ok: false, error: "Project not found" }, { req });
+        const body = await appKit.readJsonBody(req, 2 * 1024 * 1024);
+        const actorId = String(body.actorId || "").trim();
+        if (!actorId) return appKit.sendJson(res, 400, { ok: false, error: "actorId is required" }, { req });
+
+        const latest = store.getMotionFitSession(projectId, sceneId, actorId);
+        const proposedScene = body.sceneOverrides
+          ? normalizeSceneOverrides(body.sceneOverrides)
+          : (latest && latest.proposedSceneOverrides ? normalizeSceneOverrides(latest.proposedSceneOverrides) : null);
+        if (!proposedScene) {
+          return appKit.sendJson(res, 404, { ok: false, error: "No proposed motion-fit overrides found to approve" }, { req });
+        }
+
+        const existingAll = store.getAnimationOverrides(projectId);
+        const beforeScene = (existingAll && existingAll.scenes && existingAll.scenes[sceneId]) || {};
+        const mergedScene = normalizeSceneOverrides({
+          ...beforeScene,
+          ...(proposedScene.cadence ? { cadence: proposedScene.cadence } : {}),
+          actors: {
+            ...(beforeScene.actors || {}),
+            ...(proposedScene.actors || {}),
+          },
+        });
+        const overrides = store.saveSceneAnimationOverrides(projectId, sceneId, mergedScene);
+        const diff = diffOverrideSession({
+          beforeSnapshot: beforeScene,
+          afterOverrides: mergedScene,
+          projectMeta: proj.meta || { id: projectId },
+          sceneId,
+          reasonTags: ["motion-fit-approved", latest && latest.refId ? `ref:${latest.refId}` : ""].filter(Boolean),
+          scoresBefore: latest && latest.baseline ? latest.baseline.subScores : null,
+          scoresAfter: latest && latest.best ? latest.best.subScores : null,
+        });
+        if (latest) {
+          store.saveMotionFitSession(projectId, sceneId, actorId, {
+            ...latest,
+            status: "approved",
+            approvedAt: new Date().toISOString(),
+            diff,
+          });
+        }
+        return appKit.sendJson(res, 200, { ok: true, projectId, sceneId, actorId, overrides, diff }, { req });
+      }
+
+      const mfCompareMatch = p.match(/^\/api\/projects\/([^/]+)\/manual\/scenes\/([^/]+)\/motion-fit\/render-compare$/);
+      if (mfCompareMatch && req.method === "POST") {
+        const projectId = sanitizeId(decodeURIComponent(mfCompareMatch[1]), "projectId");
+        const sceneId = decodeURIComponent(mfCompareMatch[2]);
+        const proj = store.getProject(projectId);
+        if (!proj || !proj.storyboard) return appKit.sendJson(res, 404, { ok: false, error: "Project not found" }, { req });
+        const sc = (proj.storyboard.scenes || []).find((s) => s && s.id === sceneId);
+        if (!sc) return appKit.sendJson(res, 404, { ok: false, error: `Scene '${sceneId}' not found` }, { req });
+        const body = await appKit.readJsonBody(req, 2 * 1024 * 1024).catch(() => ({}));
+        const refId = String(body.refId || "").trim();
+        const actorId = String(body.actorId || "").trim();
+        const refClipPath = refId ? motionRefLib.getClipPath(refId) : null;
+        if (!refClipPath) return appKit.sendJson(res, 404, { ok: false, error: "Reference clip not found" }, { req });
+
+        const latest = actorId ? store.getMotionFitSession(projectId, sceneId, actorId) : null;
+        const projectOv = store.getAnimationOverrides(projectId);
+        const sceneOverrides = body.sceneOverrides
+          ? normalizeSceneOverrides(body.sceneOverrides)
+          : (latest && latest.proposedSceneOverrides) || (projectOv ? resolveEffectiveSceneOverrides(projectOv, sceneId) : null);
+
+        const sb = proj.storyboard;
+        const isPortrait = sb.format === "9:16";
+        const width = isPortrait ? 720 : 1280;
+        const height = isPortrait ? 1280 : 720;
+        const fps = Number(sb.fps) || 30;
+        const { timeline, alignByScene } = loadAlignByScene(proj);
+        const tlEntry = timeline.find((t) => t && t.sceneId === sceneId) || null;
+        const durationSec = Number(body.durationSec) || (tlEntry && Number(tlEntry.durationSec)) || Number(sc.visual && sc.visual.durationSec) || 5;
+
+        fs.mkdirSync(proj.sceneCacheDir, { recursive: true });
+        const rigHash = sha256Json({
+          sceneId,
+          visual: sc.visual || {},
+          width,
+          height,
+          fps,
+          durationSec: Number(durationSec.toFixed(2)),
+          animationOverridesHash: sceneOverrides ? sha256Json(sceneOverrides) : null,
+        });
+        const rigMp4Path = path.join(proj.sceneCacheDir, `${rigHash}.mp4`);
+        if (body.force || !fs.existsSync(rigMp4Path)) {
+          const workDir = path.join(proj.dir, "cache", "work", `cmp-${sceneId}-${Date.now()}`);
+          fs.mkdirSync(workDir, { recursive: true });
+          try {
+            await renderer.renderSceneVisual({
+              visual: sc.visual || {},
+              durationSec,
+              width,
+              height,
+              fps,
+              outMp4: rigMp4Path,
+              accent: (sb.thumbnail && sb.thumbnail.accent) || "#ef4444",
+              assetsDir: proj.assetsDir,
+              workDir,
+              words: alignByScene[sceneId] || [],
+              brand: getCreatorBrand(proj),
+              animationOverrides: sceneOverrides,
+            });
+          } finally {
+            try { fs.rmSync(workDir, { recursive: true, force: true }); } catch {}
+          }
+        }
+
+        const fitScore =
+          body.fitScore !== undefined ? Number(body.fitScore) : (latest && latest.best ? latest.best.fitScore : null);
+        const cmpHash = sha256Json({ kind: "compare-hstack", refId, sceneId, actorId, rigMp4Path, fitScore });
+        const outMp4 = path.join(proj.sceneCacheDir, `${cmpHash}.mp4`);
+        const cmp = renderSideBySideCompareMp4({
+          refClipPath,
+          rigMp4Path,
+          outMp4Path: outMp4,
+          fitScore,
+          label: actorId ? `STAGEKIT ${actorId}` : "STAGEKIT FIT",
+        });
+        return appKit.sendJson(
+          res,
+          200,
+          {
+            ok: true,
+            projectId,
+            sceneId,
+            actorId,
+            refId,
+            compareHash: cmpHash,
+            labeled: cmp.labeled,
+            videoUrl: `${basePath}/api/projects/${encodeURIComponent(projectId)}/cache/scene/${cmpHash}.mp4`,
+          },
+          { req }
+        );
+      }
+
+      // Sandboxed pixel-identical StageKit preview route
+      const previewMatch = p.match(/^\/stage-preview\/([^/]+)\/([^/]+)(\/.*)?$/);
+      if (previewMatch && (req.method === "GET" || req.method === "HEAD")) {
+        const projectId = sanitizeId(decodeURIComponent(previewMatch[1]), "projectId");
+        const sceneId = decodeURIComponent(previewMatch[2]);
+        const subPath = previewMatch[3] || "";
+        if (!subPath) {
+          const qs = urlObj.search || "";
+          res.writeHead(302, { Location: `${basePath}/stage-preview/${encodeURIComponent(projectId)}/${encodeURIComponent(sceneId)}/${qs}` });
+          return res.end();
+        }
+        const proj = store.getProject(projectId);
+        if (!proj || !proj.storyboard) {
+          return appKit.sendJson(res, 404, { ok: false, error: "Project not found" }, { req });
+        }
+        const sc = (Array.isArray(proj.storyboard.scenes) ? proj.storyboard.scenes : []).find((s) => s && s.id === sceneId);
+        if (!sc) {
+          return appKit.sendJson(res, 404, { ok: false, error: `Scene '${sceneId}' not found` }, { req });
+        }
+
+        if (subPath === "/" || subPath === "/index.html") {
+          const visual = sc.visual || {};
+          const sb = proj.storyboard;
+          const isPortrait = sb.format === "9:16";
+          const baseW = isPortrait ? 720 : 1280;
+          const baseH = isPortrait ? 1280 : 720;
+          const accent = (sb.thumbnail && sb.thumbnail.accent) || "#ef4444";
+          const { timeline, alignByScene } = loadAlignByScene(proj);
+          const tlEntry = timeline.find((t) => t && t.sceneId === sceneId) || null;
+          const estWords = String(sc.narration || "").replace(/\[[^\]]+\]/g, " ").trim().split(/\s+/).filter(Boolean).length;
+          const durationSec =
+            tlEntry && Number(tlEntry.durationSec) > 0
+              ? Number(tlEntry.durationSec)
+              : Number(visual.durationSec) || Math.max(2.5, Number((estWords / 2.6).toFixed(2)));
+          const words = alignByScene[sceneId] || [];
+          let envelope = [];
+          if (tlEntry && tlEntry.audioHash && proj.audioCacheDir) {
+            const wavPath = path.join(proj.audioCacheDir, `${tlEntry.audioHash}.wav`);
+            if (fs.existsSync(wavPath)) {
+              try {
+                envelope = computeAudioEnvelope(wavPath, Number(sb.fps) || 30, durationSec);
+              } catch {}
+            }
+          }
+          const brand = getCreatorBrand(proj);
+          const projectOv = store.getAnimationOverrides(projectId);
+          const sceneOverrides = projectOv ? resolveEffectiveSceneOverrides(projectOv, sceneId) : null;
+          const rawGraph = typeof store.getVideoGraph === "function" ? store.getVideoGraph(projectId) : null;
+          const videoGraphPayload = rawGraph ? buildGraphPayload(proj, rawGraph).resolved : null;
+
+          let html = "";
+          if (visual.htmlSrc) {
+            const htmlPath = resolveSafeSubpath(proj.assetsDir, visual.htmlSrc);
+            if (!htmlPath || !fs.existsSync(htmlPath)) {
+              return appKit.sendJson(res, 404, { ok: false, error: `Stage HTML '${visual.htmlSrc}' not found` }, { req });
+            }
+            html = fs.readFileSync(htmlPath, "utf8");
+          } else if (visual.template === "custom" && visual.html) {
+            html = String(visual.html);
+          } else if (visual.type === "parallax-art") {
+            const hasDepthMap = Boolean(visual.depthSrc && resolveSafeSubpath(proj.assetsDir, visual.depthSrc));
+            html = buildParallaxArtHtml(visual, { width: baseW, height: baseH, accent, hasDepthMap, brand });
+          } else if (visual.type === "scene-3d") {
+            const hasGlb = Boolean(visual.glbPath && resolveSafeSubpath(proj.assetsDir, visual.glbPath));
+            html = buildThreeStageHtml(visual, { width: baseW, height: baseH, accent, hasGlb });
+          } else if (visual.animated === false) {
+            html = buildMotionHtmlDocument(visual, { width: baseW, height: baseH, accent, durationSec, brand });
+          } else {
+            const proxyPath = resolveSafeSubpath(proj.assetsDir, visual.proxySprite || "actor-proxy.png");
+            const scoutPath = resolveSafeSubpath(proj.assetsDir, visual.scoutSprite || "actor-scout.png");
+            html = buildKineticStageHtml(visual, {
+              width: baseW,
+              height: baseH,
+              accent,
+              durationSec,
+              brand,
+              hasProxySprite: Boolean(proxyPath && fs.existsSync(proxyPath)),
+              hasScoutSprite: Boolean(scoutPath && fs.existsSync(scoutPath)),
+            });
+          }
+
+          const initialSec = Math.max(0, Math.min(durationSec, Number(urlObj.searchParams.get("t")) || 0));
+          const rewritten = rewriteStagePreviewHtml(html, { basePath, projectId, sceneId });
+          const finalHtml = injectStagePreviewBootstrap(rewritten, {
+            basePath,
+            bootstrap: {
+              projectId,
+              sceneId,
+              baseW,
+              baseH,
+              durationSec,
+              initialSec,
+              words,
+              envelope,
+              brand,
+              videoGraph: videoGraphPayload,
+              animationOverrides: sceneOverrides,
+            },
+          });
+          const buf = Buffer.from(finalHtml, "utf8");
+          res.writeHead(200, {
+            "Content-Type": "text/html; charset=utf-8",
+            "Content-Length": String(buf.length),
+            "Cache-Control": "no-store",
+            "X-Frame-Options": "SAMEORIGIN",
+            "Content-Security-Policy": "frame-ancestors 'self'",
+          });
+          if (req.method === "HEAD") return res.end();
+          return res.end(buf);
+        }
+
+        if (subPath.startsWith("/assets/")) {
+          const safe = resolveSafeSubpath(proj.assetsDir, subPath.slice("/assets/".length));
+          if (!safe) return appKit.sendJson(res, 400, { ok: false, error: "Invalid asset path" }, { req });
+          return serveFileWithRange(safe, req, res);
+        }
+        if (subPath.startsWith("/shared-paper/")) {
+          const sharedPaperDir = [
+            path.resolve(__dirname, "_shared", "paper-motion"),
+            path.resolve(__dirname, "vendor", "pocket-cloud-sdk", "paper-motion"),
+            path.resolve(__dirname, "..", "..", "shared", "paper-motion"),
+          ].find((dir) => fs.existsSync(dir)) || path.resolve(__dirname, "..", "..", "shared", "paper-motion");
+          const safe = resolveSafeSubpath(sharedPaperDir, subPath.slice("/shared-paper/".length));
+          if (!safe) return appKit.sendJson(res, 400, { ok: false, error: "Invalid asset path" }, { req });
+          return serveFileWithRange(safe, req, res);
+        }
+        if (subPath.startsWith("/game-assets/")) {
+          const gameAssetsDir = path.resolve(__dirname, "..", "blink-breaker", "public");
+          const safe = resolveSafeSubpath(gameAssetsDir, subPath.slice("/game-assets/".length));
+          if (!safe) return appKit.sendJson(res, 400, { ok: false, error: "Invalid asset path" }, { req });
+          return serveFileWithRange(safe, req, res);
+        }
+        const vMap = {
+          "/bg.img": (sc.visual && (sc.visual.bgImage || sc.visual.src)) || "",
+          "/actor-proxy.png": (sc.visual && sc.visual.proxySprite) || "actor-proxy.png",
+          "/actor-scout.png": (sc.visual && sc.visual.scoutSprite) || "actor-scout.png",
+          "/art.img": (sc.visual && (sc.visual.src || sc.visual.image)) || "",
+          "/depth.img": (sc.visual && sc.visual.depthSrc) || "",
+          "/asset.glb": (sc.visual && sc.visual.glbPath) || "",
+        };
+        if (Object.prototype.hasOwnProperty.call(vMap, subPath) && vMap[subPath]) {
+          const safe = resolveSafeSubpath(proj.assetsDir, vMap[subPath]);
+          if (safe && fs.existsSync(safe)) return serveFileWithRange(safe, req, res);
+        }
+        return appKit.sendJson(res, 404, { ok: false, error: "Preview asset not found" }, { req });
       }
 
       // Build Project
@@ -1339,10 +2997,40 @@ function createVideoStudioApp(opts = {}) {
         return appKit.sendJson(res, 200, { ok: true, links }, { req });
       }
 
-      // YouTube Status, Multi-Account, Connect & Publish Draft
+      // YouTube Status, Guard, Multi-Account, Connect & Publish Draft
       if (p === "/api/youtube/status" && req.method === "GET") {
         const accountId = urlObj.searchParams.get("accountId") || "";
         return appKit.sendJson(res, 200, { ok: true, youtube: youtube.getStatus(accountId) }, { req });
+      }
+      if (p === "/api/youtube/guard" && req.method === "GET") {
+        const accountId = urlObj.searchParams.get("accountId") || "";
+        return appKit.sendJson(res, 200, channelGuard.getStatus(accountId), { req });
+      }
+      if (p === "/api/youtube/guard" && req.method === "PUT") {
+        const body = await appKit.readJsonBody(req).catch(() => ({}));
+        const config = channelGuard.updateConfig(body);
+        const status = channelGuard.getStatus(body.accountId || "");
+        return appKit.sendJson(res, 200, { ok: true, config, status }, { req });
+      }
+      if (p === "/api/youtube/recovery" && req.method === "GET") {
+        return appKit.sendJson(res, 200, algoRecoveryAgent.getStatus(), { req });
+      }
+      if (p === "/api/youtube/recovery/check" && req.method === "POST") {
+        const body = await appKit.readJsonBody(req).catch(() => ({}));
+        const out = await algoRecoveryAgent.evaluateAndAdapt({
+          accountId: body.accountId || "",
+          dryRun: Boolean(body.dryRun),
+          applyActions: body.applyActions !== false,
+        });
+        return appKit.sendJson(res, 200, out, { req });
+      }
+      if (p === "/api/youtube/recovery/reset" && req.method === "POST") {
+        const body = await appKit.readJsonBody(req).catch(() => ({}));
+        const status = algoRecoveryAgent.resetToHealthy({
+          reason: body.reason || "manual_reset",
+          restoreNormalConfigs: body.restoreNormalConfigs !== false,
+        });
+        return appKit.sendJson(res, 200, status, { req });
       }
       if (p === "/api/youtube/analytics" && req.method === "GET") {
         const accountId = urlObj.searchParams.get("accountId") || "";
@@ -1715,6 +3403,33 @@ function createVideoStudioApp(opts = {}) {
             { req }
           );
         }
+        // Fail-closed anti-spam channel guard — NEVER bypassed by body.force
+        const guardCheck = channelGuard.checkPublishAllowed({
+          accountId: effectiveAccountId,
+          projectId,
+          privacyStatus: body.privacyStatus || "unlisted",
+          publishAt: body.publishAt || "",
+          replaceOriginal: Boolean(body.replaceOriginal),
+          buildDir: buildObj.dir,
+          meta: proj,
+          storyboard: proj.storyboard || {},
+          confirmSpamGuardOverride: String(body.confirmSpamGuardOverride || ""),
+        });
+        if (!guardCheck.ok) {
+          return appKit.sendJson(
+            res,
+            guardCheck.statusCode || 409,
+            {
+              ok: false,
+              code: guardCheck.code,
+              error: guardCheck.error,
+              nextAllowedPublishAt: guardCheck.nextAllowedPublishAt,
+              retryableWindow: guardCheck.retryableWindow,
+              details: guardCheck,
+            },
+            { req }
+          );
+        }
         const chaptersPath = path.join(buildObj.dir, "chapters.txt");
         const chaptersTxt = fs.existsSync(chaptersPath) ? fs.readFileSync(chaptersPath, "utf8") : "";
         const firstSceneDurationSec =
@@ -1772,6 +3487,9 @@ function createVideoStudioApp(opts = {}) {
           publishAt: body.publishAt || "",
           defaultLinks: getDefaultLinks(),
           accountId: targetAcc,
+          projectId,
+          replaceOriginal: Boolean(body.replaceOriginal),
+          confirmSpamGuardOverride: String(body.confirmSpamGuardOverride || ""),
         });
 
         if (Boolean(body.replaceOriginal) && previousVideoId && result && result.videoId && previousVideoId !== result.videoId) {
@@ -1857,6 +3575,8 @@ function createVideoStudioApp(opts = {}) {
           defaultLinks: getDefaultLinks(),
           accountId: targetAcc || (updatedProj.youtube && updatedProj.youtube.accountId) || "",
           uploadThumbnail: body.uploadThumbnail !== false,
+          projectId,
+          confirmSpamGuardOverride: String(body.confirmSpamGuardOverride || ""),
         });
         const nextYt = {
           ...(updatedProj.youtube || {}),
@@ -2107,6 +3827,43 @@ function createVideoStudioApp(opts = {}) {
         const localGpuStatus = localVideoClient && typeof localVideoClient.getStatus === "function"
           ? await localVideoClient.getStatus().catch((err) => ({ ok: false, error: err.message }))
           : { ok: false, configured: false };
+        const rawRuns = pipelineRunner.listRuns();
+        const projectMetaCache = new Map();
+        const resolveProjectMeta = (pid) => {
+          const cleanPid = String(pid || "").trim();
+          if (!cleanPid) return { title: "", localClips: [] };
+          if (projectMetaCache.has(cleanPid)) return projectMetaCache.get(cleanPid);
+          const full = store.getProject(cleanPid);
+          const sb = full && full.storyboard && typeof full.storyboard === "object" ? full.storyboard : null;
+          const scenes = sb && Array.isArray(sb.scenes) ? sb.scenes : [];
+          const localClips = scenes.filter((s) => s && !s.skipped && s.visual && s.visual.type === "local-video");
+          const meta = {
+            title: (full && full.title) || cleanPid,
+            localClips,
+            scenes,
+          };
+          projectMetaCache.set(cleanPid, meta);
+          return meta;
+        };
+
+        const enrichedRuns = rawRuns.slice(0, 12).map((r) => {
+          const meta = resolveProjectMeta(r.projectId);
+          const usesLocal = r.engine === "local-video" || r.engine === "hybrid-local-paper";
+          const clipPool = usesLocal
+            ? meta.localClips
+            : (meta.scenes || []).filter((s) => s && !s.skipped && s.visual && (s.visual.type === "veo-video" || s.visual.type === "colab-video" || s.visual.type === "local-video"));
+          const totalClips = clipPool.length;
+          const clipNumber = Number.isFinite(Number(r.activeClipIndex)) && totalClips > 0
+            ? Math.min(totalClips, Number(r.activeClipIndex) + 1)
+            : null;
+          return {
+            ...r,
+            projectTitle: meta.title || r.projectId,
+            totalClips,
+            clipNumber,
+          };
+        });
+
         let remoteJob = null;
         if (localGpuStatus && localGpuStatus.activeJobId && localVideoClient && typeof localVideoClient.getRemoteJob === "function") {
           remoteJob = await localVideoClient.getRemoteJob(localGpuStatus.activeJobId).catch(() => null);
@@ -2131,11 +3888,95 @@ function createVideoStudioApp(opts = {}) {
           .sort((a, b) => Date.parse(b.updatedAt || b.createdAt || 0) - Date.parse(a.updatedAt || a.createdAt || 0))
           .slice(0, 12);
 
+        if (remoteJob) {
+          let owner = null;
+          const exactRun = rawRuns.find((r) => r && r.activeRemoteJobId === remoteJob.id);
+          const fallbackRun =
+            exactRun ||
+            rawRuns.find(
+              (r) =>
+                r &&
+                r.stage === "rendering_clips" &&
+                (r.engine === "local-video" || r.engine === "hybrid-local-paper")
+            );
+          if (fallbackRun) {
+            const meta = resolveProjectMeta(fallbackRun.projectId);
+            const clipFile = String(fallbackRun.activeRemoteClipFile || fallbackRun.activeClipFile || "").trim();
+            const totalClips = meta.localClips.length;
+            const clipIdxByFile = clipFile
+              ? meta.localClips.findIndex((s) => path.basename(String((s.visual && s.visual.src) || `${s.id}.mp4`)) === clipFile)
+              : -1;
+            const zeroIdx =
+              clipIdxByFile >= 0
+                ? clipIdxByFile
+                : Number.isFinite(Number(fallbackRun.activeClipIndex))
+                  ? Number(fallbackRun.activeClipIndex)
+                  : -1;
+            const matchedScene = zeroIdx >= 0 && zeroIdx < meta.localClips.length ? meta.localClips[zeroIdx] : null;
+            owner = {
+              projectId: fallbackRun.projectId,
+              projectTitle: meta.title || fallbackRun.projectId,
+              clipFile,
+              clipIndex: zeroIdx >= 0 && totalClips > 0 ? Math.min(totalClips, zeroIdx + 1) : null,
+              totalClips,
+              sceneId: matchedScene ? matchedScene.id : "",
+            };
+          }
+          if (!owner) {
+            const trackedLocal = activeJobs.find(
+              (j) =>
+                j &&
+                j.kind === "local-video" &&
+                j.projectId &&
+                ["queued", "running", "cooling", "upscaling", "encoding", "loading"].includes(j.status)
+            );
+            if (trackedLocal) {
+              const meta = resolveProjectMeta(trackedLocal.projectId);
+              owner = {
+                projectId: trackedLocal.projectId,
+                projectTitle: meta.title || trackedLocal.projectId,
+                clipFile: "",
+                clipIndex: null,
+                totalClips: meta.localClips.length,
+                sceneId: "",
+              };
+            }
+          }
+          if (!owner && remoteJob.prompt) {
+            const targetPrompt = String(remoteJob.prompt).trim();
+            for (const summary of projects.slice(0, 20)) {
+              const meta = resolveProjectMeta(summary.id);
+              const idx = meta.localClips.findIndex(
+                (s) => s.visual && String(s.visual.prompt || "").trim() === targetPrompt
+              );
+              if (idx >= 0) {
+                const sc = meta.localClips[idx];
+                owner = {
+                  projectId: summary.id,
+                  projectTitle: meta.title || summary.id,
+                  clipFile: path.basename(String((sc.visual && sc.visual.src) || `${sc.id}.mp4`)),
+                  clipIndex: idx + 1,
+                  totalClips: meta.localClips.length,
+                  sceneId: sc.id || "",
+                };
+                break;
+              }
+            }
+          }
+          if (owner) {
+            remoteJob = { ...remoteJob, ...owner };
+          }
+        }
+
         if (remoteJob && !activeJobs.some((j) => j.status === "running" && j.kind === "local-video")) {
           activeJobs.unshift({
             id: remoteJob.id,
             kind: "local-video",
-            projectId: "",
+            projectId: remoteJob.projectId || "",
+            projectTitle: remoteJob.projectTitle || "",
+            clipFile: remoteJob.clipFile || "",
+            clipIndex: remoteJob.clipIndex || null,
+            totalClips: remoteJob.totalClips || 0,
             status: remoteJob.status,
             engine: remoteJob.engine || "ltx-i2v",
             progressPct: remoteJob.progressPct,
@@ -2178,6 +4019,16 @@ function createVideoStudioApp(opts = {}) {
           }
         }
 
+        let sharedLibSummary = { ok: false, blinkAvailable: false, counts: { celSheets: 0, blinkRigs: 0, studioRigs: 0, backdrops: 0, props: 0, total: 0 } };
+        try {
+          const lib = listShared2dLibrary({ blinkAssetsDir, basePath });
+          sharedLibSummary = {
+            ok: true,
+            blinkAvailable: Boolean(lib.blinkAvailable),
+            counts: lib.counts,
+          };
+        } catch {}
+
         return appKit.sendJson(
           res,
           200,
@@ -2188,6 +4039,8 @@ function createVideoStudioApp(opts = {}) {
               enabled: Boolean(dailyCfg.enabled),
               formats: dailyCfg.formats,
               cooldownUntil: dailyCfg.cooldownUntil || "",
+              experimentalEnginesEnabled: Boolean(dailyCfg.experimentalEnginesEnabled),
+              sharedAssetLibrarySync: dailyCfg.sharedAssetLibrarySync !== false,
               shortVisualEngine: dailyCfg.shortVisualEngine,
               omniResolution: dailyCfg.omniResolution,
               challengerVisualEngine: dailyCfg.challengerVisualEngine,
@@ -2204,7 +4057,7 @@ function createVideoStudioApp(opts = {}) {
                 targetMaxSec: dailyCfg.longFormTargetMaxSec || 660,
                 publishTime: dailyCfg.longFormPublishTime || "14:00",
                 privacyStatus: dailyCfg.longFormPrivacyStatus || "unlisted",
-                visualEngine: dailyCfg.longFormVisualEngine || "hybrid-2d-omni",
+                visualEngine: dailyCfg.longFormVisualEngine || "layered-2d",
                 seriesPlaylistTitle: dailyCfg.seriesPlaylistTitle || "Weird Nature Deep Dives & Shorts",
                 activeHubProjectId: dailyCfg.activeHubProjectId || "",
               },
@@ -2213,10 +4066,34 @@ function createVideoStudioApp(opts = {}) {
               burnerEnabled: Boolean(tokenBurner.getConfig().enabled),
               timerSchedule: "06:00 local (daily)",
             },
+            animation2d: {
+              primaryEngine: dailyCfg.shortVisualEngine || "layered-2d",
+              celSheetCount: sharedLibSummary.counts.celSheets,
+              blinkRigCount: sharedLibSummary.counts.blinkRigs,
+              studioRigCount: sharedLibSummary.counts.studioRigs,
+              backdropCount: sharedLibSummary.counts.backdrops,
+              propCount: sharedLibSummary.counts.props,
+              totalAssets: sharedLibSummary.counts.total,
+              blinkAvailable: sharedLibSummary.blinkAvailable,
+              sharedAssetLibrarySync: dailyCfg.sharedAssetLibrarySync !== false,
+              experimentalEnginesEnabled: Boolean(dailyCfg.experimentalEnginesEnabled),
+            },
             studioRelatedLinkChecklist,
             engines: {
-              omni: omniStatus,
-              localGpu: { ...localGpuStatus, remoteJob },
+              omni: {
+                ...omniStatus,
+                experimental: true,
+                enabledInDaily: Boolean(dailyCfg.experimentalEnginesEnabled && dailyCfg.shortVisualEngine === "omni-video"),
+              },
+              localGpu: {
+                ...localGpuStatus,
+                remoteJob,
+                experimental: true,
+                enabledInDaily: Boolean(
+                  dailyCfg.experimentalEnginesEnabled &&
+                    (dailyCfg.shortVisualEngine === "local-video" || dailyCfg.shortVisualEngine === "hybrid-local-paper")
+                ),
+              },
               voice: voiceSummary,
             },
             activeJobs,
@@ -2226,7 +4103,7 @@ function createVideoStudioApp(opts = {}) {
             ideas: dailyPipeline.listIdeas(),
             viewerRequests: Array.isArray(fb && fb.topicRequests) ? fb.topicRequests.slice(0, 10) : [],
             dailyHistory: Array.isArray(dailyCfg.history) ? dailyCfg.history.slice(0, 8) : [],
-            pipelineRuns: pipelineRunner.listRuns().slice(0, 12),
+            pipelineRuns: enrichedRuns,
             alerts: pipelineRunner.listAlerts().slice(0, 15),
             cadence:
               pipelineRunner && typeof pipelineRunner.getCadenceStatus === "function"
@@ -2318,6 +4195,67 @@ function createVideoStudioApp(opts = {}) {
           voice: body.voice || (body.voiceId ? { voiceId: body.voiceId, mode: body.voiceMode || "cloned" } : {}),
         });
         return appKit.sendJson(res, 201, result, { req });
+      }
+
+      // Ongoing Normalized Cel-Sheet YouTube Shorts Series ("Blink Cel Shorts")
+      if (p === "/api/series/cel" && req.method === "GET") {
+        const state = celSeries.loadSeriesState(celSeriesDir);
+        const readiness = celSeries.inspectCelSeriesReadiness({
+          celRoot: celSeries.DEFAULT_CEL_ROOT,
+          blinkAssetsDir,
+          seriesDir: celSeriesDir,
+        });
+        return appKit.sendJson(
+          res,
+          200,
+          {
+            ok: true,
+            series: {
+              id: celSeries.CEL_SERIES_ID,
+              name: celSeries.CEL_SERIES_NAME,
+              premises: celSeries.PREMISE_BANK.map((pr) => ({
+                id: pr.id,
+                title: pr.title,
+                subtitle: pr.subtitle,
+                cast: pr.cast,
+                beatCount: pr.beats.length,
+              })),
+            },
+            readiness,
+            state,
+          },
+          { req }
+        );
+      }
+      if (p === "/api/series/cel/episodes" && req.method === "POST") {
+        const body = await appKit.readJsonBody(req, 512 * 1024).catch(() => ({}));
+        const result = celSeries.scaffoldCelSeriesEpisode({
+          store,
+          seriesDir: celSeriesDir,
+          premiseId: body.premiseId || "",
+          customBeats: Array.isArray(body.beats) ? body.beats : null,
+          episodeNumber: body.episodeNumber || body.ep || null,
+          projectId: body.projectId || body.id || "",
+          title: body.title || "",
+          format: body.format || "9:16",
+          cast: Array.isArray(body.cast) ? body.cast : null,
+          voice: body.voice || (body.voiceId ? { voiceId: body.voiceId, mode: body.voiceMode || "baseline" } : {}),
+          blinkAssetsDir,
+        });
+        return appKit.sendJson(res, 201, result, { req });
+      }
+      const celRerollMatch = p.match(/^\/api\/series\/cel\/episodes\/([^/]+)\/reroll-beat$/);
+      if (celRerollMatch && req.method === "POST") {
+        const projectId = decodeURIComponent(celRerollMatch[1]);
+        const body = await appKit.readJsonBody(req, 256 * 1024).catch(() => ({}));
+        const result = celSeries.rerollCelSeriesBeat({
+          store,
+          projectId,
+          sceneId: body.sceneId || "",
+          beatPatch: body.beatPatch || body.patch || {},
+          blinkAssetsDir,
+        });
+        return appKit.sendJson(res, 200, result, { req });
       }
 
       // Isolated Repeatable High-Performer Shorts Benchmark & Rule Extraction
@@ -2869,7 +4807,11 @@ function createVideoStudioApp(opts = {}) {
             };
           }
         }
-        return appKit.sendJson(res, 200, { ...st, activeJob }, { req });
+        const clientThrottle =
+          localVideoClient && typeof localVideoClient.getThrottleState === "function"
+            ? localVideoClient.getThrottleState()
+            : null;
+        return appKit.sendJson(res, 200, { ...st, activeJob, clientThrottle }, { req });
       }
       if (p === "/api/local-video/jobs" && req.method === "GET") {
         return appKit.sendJson(res, 200, { ok: true, jobs: listTrackedJobs(localVideoJobs) }, { req });
@@ -3113,6 +5055,9 @@ function createVideoStudioApp(opts = {}) {
     try {
       await renderer.closeBrowser();
     } catch {}
+    try {
+      await closeFallbackBrowser();
+    } catch {}
     if (youtube && typeof youtube.closeActiveFlow === "function") youtube.closeActiveFlow();
     if (bus && typeof bus.stop === "function") await bus.stop();
     await new Promise((resolve) => {
@@ -3121,7 +5066,7 @@ function createVideoStudioApp(opts = {}) {
     });
   }
 
-  return { server, start, stop, port, basePath, store, voiceClient, renderer, assembler, youtube, workbench, dailyPipeline, shortsBenchmark, tokenBurner, pipelineRunner };
+  return { server, start, stop, port, basePath, store, voiceClient, renderer, assembler, youtube, workbench, dailyPipeline, shortsBenchmark, tokenBurner, pipelineRunner, motionRefLib };
 }
 
 if (require.main === module) {

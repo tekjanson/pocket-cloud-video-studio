@@ -1,6 +1,6 @@
 {
   "name": "video-studio",
-  "version": "1.3.83",
+  "version": "1.3.110",
   "private": false,
   "description": "Flexible Agentic YouTube Video Studio with Local Voice Cloning, Scene Caching & Watch-Feedback Loop",
   "main": "server.js",

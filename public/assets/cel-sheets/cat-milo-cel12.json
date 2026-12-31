@@ -1,0 +1,283 @@
+{
+  "schemaVersion": 2,
+  "id": "cat-milo",
+  "label": "Milo the Theater Cat",
+  "template": "quadruped-12",
+  "stylePack": "paper-craft-cel",
+  "image": "cat-milo-cel12.png",
+  "qaImage": "cat-milo-cel12-qa.png",
+  "previewWebp": "cat-milo-cel12-preview.webp",
+  "frameCount": 12,
+  "cols": 12,
+  "rows": 1,
+  "frameW": 256,
+  "frameH": 256,
+  "anchorMode": "bottom-center",
+  "anchor": {
+    "x": 0.5,
+    "y": 0.92
+  },
+  "baseScale": 0.70743,
+  "sourceSeedHash": "31d8abb1ab0e2e5c",
+  "luminanceFactor": 1.004,
+  "clips": {
+    "idle": {
+      "frames": [
+        0,
+        1
+      ],
+      "fps": 4,
+      "loop": true
+    },
+    "walk": {
+      "frames": [
+        2,
+        3,
+        4,
+        5
+      ],
+      "fps": 7,
+      "loop": true
+    },
+    "run": {
+      "frames": [
+        2,
+        3,
+        4,
+        5
+      ],
+      "fps": 12,
+      "loop": true
+    },
+    "jump": {
+      "frames": [
+        6
+      ],
+      "fps": 1,
+      "loop": false
+    },
+    "attack": {
+      "frames": [
+        8,
+        9,
+        7,
+        0
+      ],
+      "fps": 12,
+      "loop": false
+    },
+    "hit": {
+      "frames": [
+        10
+      ],
+      "fps": 1,
+      "loop": false
+    }
+  },
+  "frames": [
+    {
+      "empty": false,
+      "scale": 0.7074,
+      "box": [
+        8,
+        29,
+        233,
+        235
+      ],
+      "w": 226,
+      "h": 207,
+      "comX": 142.45,
+      "comY": 122.99,
+      "opaque": 21189,
+      "idx": 0,
+      "slot": "idle_a"
+    },
+    {
+      "empty": false,
+      "scale": 0.7074,
+      "box": [
+        8,
+        23,
+        233,
+        235
+      ],
+      "w": 226,
+      "h": 213,
+      "comX": 139.41,
+      "comY": 119.34,
+      "opaque": 21868,
+      "idx": 1,
+      "slot": "idle_b"
+    },
+    {
+      "empty": false,
+      "scale": 0.6799,
+      "box": [
+        8,
+        42,
+        247,
+        235
+      ],
+      "w": 240,
+      "h": 194,
+      "comX": 140.22,
+      "comY": 132.62,
+      "opaque": 22086,
+      "idx": 2,
+      "slot": "gallop_gather"
+    },
+    {
+      "empty": false,
+      "scale": 0.6704,
+      "box": [
+        8,
+        47,
+        247,
+        235
+      ],
+      "w": 240,
+      "h": 189,
+      "comX": 136.39,
+      "comY": 140.27,
+      "opaque": 21075,
+      "idx": 3,
+      "slot": "gallop_extend_f"
+    },
+    {
+      "empty": false,
+      "scale": 0.7074,
+      "box": [
+        8,
+        34,
+        233,
+        235
+      ],
+      "w": 226,
+      "h": 202,
+      "comX": 140.34,
+      "comY": 130.2,
+      "opaque": 23024,
+      "idx": 4,
+      "slot": "gallop_bound"
+    },
+    {
+      "empty": false,
+      "scale": 0.663,
+      "box": [
+        8,
+        38,
+        247,
+        235
+      ],
+      "w": 240,
+      "h": 198,
+      "comX": 133.95,
+      "comY": 130.52,
+      "opaque": 21583,
+      "idx": 5,
+      "slot": "gallop_suspend"
+    },
+    {
+      "empty": false,
+      "scale": 0.6504,
+      "box": [
+        8,
+        58,
+        247,
+        235
+      ],
+      "w": 240,
+      "h": 178,
+      "comX": 134.36,
+      "comY": 149.36,
+      "opaque": 18264,
+      "idx": 6,
+      "slot": "pounce_air"
+    },
+    {
+      "empty": false,
+      "scale": 0.7074,
+      "box": [
+        8,
+        36,
+        245,
+        235
+      ],
+      "w": 238,
+      "h": 200,
+      "comX": 146.24,
+      "comY": 123.77,
+      "opaque": 21302,
+      "idx": 7,
+      "slot": "stalk_crouch"
+    },
+    {
+      "empty": false,
+      "scale": 0.6742,
+      "box": [
+        8,
+        47,
+        247,
+        235
+      ],
+      "w": 240,
+      "h": 189,
+      "comX": 141.71,
+      "comY": 145.86,
+      "opaque": 19583,
+      "idx": 8,
+      "slot": "attack_windup"
+    },
+    {
+      "empty": false,
+      "scale": 0.7038,
+      "box": [
+        8,
+        21,
+        247,
+        235
+      ],
+      "w": 240,
+      "h": 215,
+      "comX": 136.44,
+      "comY": 128.8,
+      "opaque": 22136,
+      "idx": 9,
+      "slot": "attack_bite"
+    },
+    {
+      "empty": false,
+      "scale": 0.6648,
+      "box": [
+        8,
+        53,
+        247,
+        235
+      ],
+      "w": 240,
+      "h": 183,
+      "comX": 142.08,
+      "comY": 152.48,
+      "opaque": 18829,
+      "idx": 10,
+      "slot": "hit_recoil"
+    },
+    {
+      "empty": false,
+      "scale": 0.7074,
+      "box": [
+        8,
+        26,
+        231,
+        235
+      ],
+      "w": 224,
+      "h": 210,
+      "comX": 143.29,
+      "comY": 130.23,
+      "opaque": 21600,
+      "idx": 11,
+      "slot": "howl_proud"
+    }
+  ]
+}

@@ -35,12 +35,213 @@
 
   function showToast(msg) {
     const el = $("toast-banner");
+    if (!el) return;
     el.textContent = msg;
+    el.classList.remove("is-leaving");
     el.hidden = false;
     clearTimeout(showToast._t);
+    clearTimeout(showToast._hideT);
     showToast._t = setTimeout(() => {
-      el.hidden = true;
-    }, 3600);
+      const reduced = window.PocketUI && window.PocketUI.motion && window.PocketUI.motion.prefersReducedMotion();
+      if (reduced) {
+        el.hidden = true;
+        return;
+      }
+      el.classList.add("is-leaving");
+      showToast._hideT = setTimeout(() => {
+        el.classList.remove("is-leaving");
+        el.hidden = true;
+      }, 190);
+    }, 3400);
+  }
+
+  function glideTrack(trackEl, activeEl) {
+    if (!trackEl || !activeEl) return;
+    const glider = trackEl.querySelector(":scope > .pc-glider");
+    if (!glider || !window.PocketUI || !window.PocketUI.motion || typeof window.PocketUI.motion.glideIndicator !== "function") {
+      return;
+    }
+    requestAnimationFrame(() => {
+      window.PocketUI.motion.glideIndicator(trackEl, activeEl, glider);
+    });
+  }
+
+  function replayStageEnter(node) {
+    if (!node || !node.classList) return;
+    const reduced = window.PocketUI && window.PocketUI.motion && window.PocketUI.motion.prefersReducedMotion();
+    if (reduced) return;
+    node.classList.remove("pc-stage-enter");
+    void node.offsetWidth;
+    node.classList.add("pc-stage-enter");
+  }
+
+  function closeAllMenus(exceptMenu) {
+    document.querySelectorAll(".vs-menu").forEach((menu) => {
+      if (menu === exceptMenu) return;
+      const trigger = menu.querySelector(".vs-menu-trigger");
+      const panel = menu.querySelector(".vs-menu-panel");
+      if (trigger) trigger.setAttribute("aria-expanded", "false");
+      if (panel) panel.hidden = true;
+    });
+  }
+
+  function initStudioMenus() {
+    document.querySelectorAll(".vs-menu").forEach((menu) => {
+      const kind = menu.dataset.menuKind || "action";
+      const trigger = menu.querySelector(".vs-menu-trigger");
+      const panel = menu.querySelector(".vs-menu-panel");
+      if (!trigger || !panel) return;
+
+      trigger.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const isOpen = trigger.getAttribute("aria-expanded") === "true";
+        closeAllMenus(isOpen ? null : menu);
+        trigger.setAttribute("aria-expanded", isOpen ? "false" : "true");
+        panel.hidden = isOpen;
+        if (!isOpen && kind === "action") {
+          const firstItem = panel.querySelector('[role="menuitem"]:not(:disabled)');
+          if (firstItem) requestAnimationFrame(() => firstItem.focus({ preventScroll: true }));
+        }
+      });
+
+      panel.addEventListener("click", (ev) => {
+        const proxy = ev.target.closest("[data-trigger-click]");
+        if (proxy) {
+          ev.stopPropagation();
+          closeAllMenus();
+          const target = $(proxy.dataset.triggerClick);
+          if (target) target.click();
+          return;
+        }
+        if (kind === "action") {
+          const item = ev.target.closest('[role="menuitem"]');
+          if (item) {
+            closeAllMenus();
+          }
+        }
+      });
+
+      menu.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape") {
+          if (trigger.getAttribute("aria-expanded") === "true") {
+            ev.stopPropagation();
+            closeAllMenus();
+            trigger.focus();
+          }
+          return;
+        }
+        if (kind !== "action" || trigger.getAttribute("aria-expanded") !== "true") return;
+        const items = Array.from(panel.querySelectorAll('[role="menuitem"]:not(:disabled)'));
+        if (!items.length) return;
+        const curIdx = items.indexOf(document.activeElement);
+        if (ev.key === "ArrowDown") {
+          ev.preventDefault();
+          items[(curIdx + 1) % items.length].focus();
+        } else if (ev.key === "ArrowUp") {
+          ev.preventDefault();
+          items[(curIdx - 1 + items.length) % items.length].focus();
+        } else if (ev.key === "Home") {
+          ev.preventDefault();
+          items[0].focus();
+        } else if (ev.key === "End") {
+          ev.preventDefault();
+          items[items.length - 1].focus();
+        }
+      });
+    });
+
+    document.addEventListener("click", (ev) => {
+      if (!ev.target.closest(".vs-menu")) closeAllMenus();
+    });
+  }
+
+  function initDialogBackdropClose() {
+    document.querySelectorAll("dialog.modal").forEach((dlg) => {
+      dlg.addEventListener("click", (ev) => {
+        if (ev.target === dlg) dlg.close();
+      });
+    });
+  }
+
+  let currentStageTab = "player";
+
+  function activateStageTab(tab, { animate = true } = {}) {
+    const valid = ["player", "pipeline", "contact", "thumb", "audit", "graph", "storyboard"].includes(tab)
+      ? tab
+      : "player";
+    currentStageTab = valid;
+
+    const tabsTrack = $("auto-stage-tabs");
+    const inspectBtn = $("inspect-menu-btn");
+    const inspectLabel = $("inspect-menu-label");
+    let activeTrackEl = null;
+    let activeInspectName = "";
+
+    if (tabsTrack) {
+      tabsTrack.querySelectorAll("[data-tab]").forEach((btn) => {
+        const isMatch = btn.dataset.tab === valid;
+        btn.classList.toggle("active", isMatch);
+        if (btn.getAttribute("role") === "tab") {
+          btn.setAttribute("aria-selected", isMatch ? "true" : "false");
+          if (isMatch) activeTrackEl = btn;
+        } else if (isMatch && btn.dataset.inspectLabel) {
+          activeInspectName = btn.dataset.inspectLabel;
+        }
+      });
+    }
+
+    if (inspectBtn) {
+      const inInspect = Boolean(activeInspectName);
+      inspectBtn.classList.toggle("active", inInspect);
+      if (inspectLabel) {
+        inspectLabel.textContent = inInspect ? `Inspect: ${activeInspectName}` : "Inspect";
+      }
+      if (inInspect) activeTrackEl = inspectBtn;
+    }
+
+    if (tabsTrack && activeTrackEl) glideTrack(tabsTrack, activeTrackEl);
+
+    const viewMap = {
+      player: $("view-player"),
+      pipeline: $("view-pipeline"),
+      contact: $("view-contact"),
+      thumb: $("view-thumb"),
+      audit: $("view-audit"),
+      graph: $("view-graph"),
+      storyboard: $("view-storyboard"),
+    };
+    Object.keys(viewMap).forEach((key) => {
+      const view = viewMap[key];
+      if (!view) return;
+      const show = key === valid;
+      view.hidden = !show;
+      if (show && animate) replayStageEnter(view);
+    });
+
+    if (valid === "pipeline" && animate && window.PocketUI && window.PocketUI.motion) {
+      const grid = document.querySelector("#view-pipeline .pipeline-grid");
+      if (grid) window.PocketUI.motion.stagger(grid, ":scope > .pipeline-card", { cap: 6 });
+    }
+  }
+
+  function syncAllGliders() {
+    const modeSwitch = $("studio-mode-switch");
+    if (modeSwitch) {
+      const activeMode = modeSwitch.querySelector(".mode-btn.active");
+      if (activeMode) glideTrack(modeSwitch, activeMode);
+    }
+    const tabsTrack = $("auto-stage-tabs");
+    if (tabsTrack && $("auto-workspace") && !$("auto-workspace").hidden) {
+      const activeTab =
+        tabsTrack.querySelector(":scope > .tab-btn.active") ||
+        ($("inspect-menu-btn") && $("inspect-menu-btn").classList.contains("active") ? $("inspect-menu-btn") : null);
+      if (activeTab) glideTrack(tabsTrack, activeTab);
+    }
+    const manTabs = $("manual-subtabs");
+    if (manTabs && $("manual-workspace") && !$("manual-workspace").hidden) {
+      const activeMan = manTabs.querySelector(".tab-btn.active");
+      if (activeMan) glideTrack(manTabs, activeMan);
+    }
   }
 
   async function api(path, opts = {}) {
@@ -145,6 +346,9 @@
     loadAuditReport().catch(() => {});
     loadQaReport().catch(() => {});
     loadVideoGraph().catch(() => {});
+    if (window.__ManualStudio && typeof window.__ManualStudio.onProjectChanged === "function") {
+      window.__ManualStudio.onProjectChanged(p);
+    }
   }
 
   function renderAuditReport(report) {
@@ -628,6 +832,9 @@
         </div>`;
       })
       .join("");
+    if (window.PocketUI && window.PocketUI.motion) {
+      window.PocketUI.motion.stagger(list, ":scope > .fb-item", { cap: 8 });
+    }
   }
 
   function extractSceneEmotions(text, fallbackEmotion) {
@@ -667,8 +874,9 @@
             <strong>#${idx + 1} ${esc(sc.id)}</strong>
             <div class="scene-actions-row">
               <span class="pill">${esc(sc.visual && sc.visual.type ? sc.visual.type : "motion-html")} · ${esc(durTxt)}</span>
-              <button type="button" class="btn edit-scene-btn" data-scene="${esc(sc.id)}">✎ Script</button>
-              <button type="button" class="btn reroll-btn" data-scene="${esc(sc.id)}">🎲 Re-roll</button>
+              <button type="button" class="btn btn-sm btn-sky edit-anim-scene-btn" data-scene="${esc(sc.id)}">Animate</button>
+              <button type="button" class="btn btn-sm edit-scene-btn" data-scene="${esc(sc.id)}">Script</button>
+              <button type="button" class="btn btn-sm btn-ghost reroll-btn" data-scene="${esc(sc.id)}">Re-roll</button>
             </div>
           </div>
           ${emoHtml}
@@ -682,6 +890,9 @@
         </div>`;
       })
       .join("");
+    if (window.PocketUI && window.PocketUI.motion) {
+      window.PocketUI.motion.stagger(list, ":scope > .scene-item", { cap: 8 });
+    }
   }
 
   async function refreshVoices() {
@@ -690,16 +901,19 @@
       state.voices = voices;
       const pill = $("gpu-pill");
       if (health.clone && health.clone.ok) {
-        pill.textContent = `Clone GPU: ${health.clone.gpuName || "Ready"} (${voices.cloned.length} voice${voices.cloned.length === 1 ? "" : "s"})`;
-        pill.className = "pill ok";
+        const count = voices.cloned.length;
+        pill.textContent = `GPU ready (${count})`;
+        pill.title = `Clone GPU: ${health.clone.gpuName || "Ready"} (${count} voice${count === 1 ? "" : "s"})`;
+        pill.className = "pill ok vs-menu-meta";
       } else {
-        pill.textContent = `Kokoro Ready (Clone offline)`;
-        pill.className = "pill warn";
+        pill.textContent = "Kokoro only";
+        pill.title = "Clone GPU offline — using Kokoro baseline";
+        pill.className = "pill warn vs-menu-meta";
       }
       populateVoiceSelects();
     } catch {
-      $("gpu-pill").textContent = "Voice check failed";
-      $("gpu-pill").className = "pill warn";
+      $("gpu-pill").textContent = "Offline";
+      $("gpu-pill").className = "pill warn vs-menu-meta";
     }
   }
 
@@ -854,25 +1068,21 @@
       renderStage();
     });
 
-    document.querySelectorAll(".tab-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const tab = btn.dataset.tab;
-        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
-        $("view-player").hidden = tab !== "player";
-        if ($("view-pipeline")) $("view-pipeline").hidden = tab !== "pipeline";
-        $("view-contact").hidden = tab !== "contact";
-        $("view-thumb").hidden = tab !== "thumb";
-        $("view-audit").hidden = tab !== "audit";
-        $("view-graph").hidden = tab !== "graph";
-        $("view-storyboard").hidden = tab !== "storyboard";
-        if (tab === "pipeline") loadPipelineDashboard().catch(() => {});
-        if (tab === "audit") {
-          loadAuditReport().catch(() => {});
-          loadQaReport().catch(() => {});
-        }
-        if (tab === "graph") loadVideoGraph().catch(() => {});
+    const tabsTrack = $("auto-stage-tabs");
+    if (tabsTrack) {
+      tabsTrack.querySelectorAll("[data-tab]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const tab = btn.dataset.tab;
+          activateStageTab(tab);
+          if (tab === "pipeline") loadPipelineDashboard().catch(() => {});
+          if (tab === "audit") {
+            loadAuditReport().catch(() => {});
+            loadQaReport().catch(() => {});
+          }
+          if (tab === "graph") loadVideoGraph().catch(() => {});
+        });
       });
-    });
+    }
 
     $("graph-rebuild-btn").addEventListener("click", () => rebuildVideoGraph().catch((e) => showToast(e.message)));
     $("graph-save-btn").addEventListener("click", () => saveVideoGraph().catch((e) => showToast(e.message)));
@@ -927,14 +1137,7 @@
       const jumpBtn = e.target.closest("#graph-jump-btn");
       if (jumpBtn) {
         const sec = parseFloat(jumpBtn.dataset.sec || "0");
-        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === "player"));
-        $("view-player").hidden = false;
-        if ($("view-pipeline")) $("view-pipeline").hidden = true;
-        $("view-contact").hidden = true;
-        $("view-thumb").hidden = true;
-        $("view-audit").hidden = true;
-        $("view-graph").hidden = true;
-        $("view-storyboard").hidden = true;
+        activateStageTab("player");
         const vid = $("video-player");
         if (Number.isFinite(sec)) {
           vid.currentTime = Math.max(0, sec);
@@ -1050,13 +1253,7 @@
       const seek = e.target.closest(".seek-btn");
       if (!seek) return;
       const sec = parseFloat(seek.dataset.seek || "0");
-      document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === "player"));
-      $("view-player").hidden = false;
-      $("view-contact").hidden = true;
-      $("view-thumb").hidden = true;
-      $("view-audit").hidden = true;
-      $("view-graph").hidden = true;
-      $("view-storyboard").hidden = true;
+      activateStageTab("player");
       if (Number.isFinite(sec)) {
         video.currentTime = Math.max(0, sec);
         video.pause();
@@ -1133,6 +1330,12 @@
     });
 
     $("scenes-list").addEventListener("click", async (e) => {
+      const animBtn = e.target.closest(".edit-anim-scene-btn");
+      if (animBtn && state.currentProject) {
+        const sid = animBtn.dataset.scene;
+        openManualEditor({ sceneId: sid, sec: 0 });
+        return;
+      }
       const editBtn = e.target.closest(".edit-scene-btn");
       if (editBtn) {
         const box = document.querySelector(`.scene-edit-box[data-edit-for="${editBtn.dataset.scene}"]`);
@@ -1614,6 +1817,9 @@
         .filter(Boolean);
       const voiceVal = $("daily-voice").value || "";
       const [voiceMode, voiceId] = voiceVal.includes(":") ? voiceVal.split(":", 2) : ["cloned", voiceVal];
+      const expEnabled = $("daily-experimental-engines") ? $("daily-experimental-engines").checked : false;
+      const rawEngine = $("daily-short-engine") ? $("daily-short-engine").value : "cel-2d";
+      const safeEngine = !expEnabled && !["layered-2d", "cel-2d"].includes(rawEngine) ? "cel-2d" : rawEngine;
       return {
         topic: $("daily-topic").value.trim(),
         formats: formats.length ? formats : ["9:16"],
@@ -1623,12 +1829,26 @@
         autoPublish: $("daily-auto-publish").checked,
         voiceMode: voiceMode || "cloned",
         voiceId: voiceId || "",
-        shortVisualEngine: $("daily-short-engine") ? $("daily-short-engine").value : "hybrid-local-paper",
-        pairedTrainingLoop: $("daily-paired-loop") ? $("daily-paired-loop").checked : false,
-        challengerVisualEngine: $("daily-challenger-engine") ? $("daily-challenger-engine").value : "auto",
-        publishChallenger: $("daily-publish-challenger") ? $("daily-publish-challenger").checked : false,
+        experimentalEnginesEnabled: expEnabled,
+        omniRefDirectorEnabled: $("daily-omni-ref-director") ? $("daily-omni-ref-director").checked : true,
+        shortVisualEngine: safeEngine,
+        pairedTrainingLoop: expEnabled && $("daily-paired-loop") ? $("daily-paired-loop").checked : false,
+        challengerVisualEngine: $("daily-challenger-engine") ? $("daily-challenger-engine").value : "cel-2d",
+        publishChallenger: expEnabled && $("daily-publish-challenger") ? $("daily-publish-challenger").checked : false,
         sources,
       };
+    }
+
+    function syncExperimentalEngineOptions() {
+      const enabled = $("daily-experimental-engines") ? $("daily-experimental-engines").checked : false;
+      const og = $("daily-exp-optgroup");
+      if (og) og.disabled = !enabled;
+      const sel = $("daily-short-engine");
+      if (sel && !enabled && !["layered-2d", "cel-2d"].includes(sel.value)) {
+        sel.value = "cel-2d";
+      }
+      if ($("daily-paired-loop")) $("daily-paired-loop").disabled = !enabled;
+      if ($("daily-publish-challenger")) $("daily-publish-challenger").disabled = !enabled;
     }
 
     async function refreshDailyModal() {
@@ -1645,10 +1865,13 @@
       $("daily-fmt-long").checked = (cfg.formats || ["9:16", "16:9"]).includes("16:9");
       $("daily-auto-publish").checked = cfg.autoPublish !== false;
       $("daily-privacy").value = cfg.privacyStatus || "public";
-      if ($("daily-short-engine")) $("daily-short-engine").value = cfg.shortVisualEngine || "hybrid-local-paper";
+      if ($("daily-experimental-engines")) $("daily-experimental-engines").checked = Boolean(cfg.experimentalEnginesEnabled);
+      if ($("daily-omni-ref-director")) $("daily-omni-ref-director").checked = cfg.omniRefDirectorEnabled !== false;
+      if ($("daily-short-engine")) $("daily-short-engine").value = cfg.shortVisualEngine || "cel-2d";
       if ($("daily-paired-loop")) $("daily-paired-loop").checked = Boolean(cfg.pairedTrainingLoop);
-      if ($("daily-challenger-engine")) $("daily-challenger-engine").value = cfg.challengerVisualEngine || "auto";
+      if ($("daily-challenger-engine")) $("daily-challenger-engine").value = cfg.challengerVisualEngine || "cel-2d";
       if ($("daily-publish-challenger")) $("daily-publish-challenger").checked = Boolean(cfg.publishChallenger);
+      syncExperimentalEngineOptions();
       $("daily-sources").value = (cfg.sources || []).join("\n");
 
       const targetAcc = cfg.accountId || yt.defaultAccountId || "";
@@ -1679,6 +1902,9 @@
       await refreshDailyModal();
     });
     $("close-daily-modal").addEventListener("click", () => $("daily-modal").close());
+    if ($("daily-experimental-engines")) {
+      $("daily-experimental-engines").addEventListener("change", syncExperimentalEngineOptions);
+    }
     $("daily-save-btn").addEventListener("click", async () => {
       try {
         const payload = readDailyFormPayload();
@@ -2517,6 +2743,8 @@
 
   function updateBurnerTopbarButton(data) {
     const btn = $("burner-btn");
+    const badge = $("burner-status-badge");
+    const dot = $("tools-live-dot");
     if (!btn) return;
     const planReason = data && data.plan ? data.plan.reason : "";
     const isConserving = Boolean(
@@ -2524,14 +2752,20 @@
     );
     const isLive = Boolean(data && (data.activeJob || (data.enabled && !isConserving)));
     btn.classList.toggle("burner-btn-live", isLive);
+    if (dot) dot.hidden = !isLive;
+    const labelEl = badge || btn;
     if (data && data.activeJob) {
-      btn.textContent = `🔥 Burning #${data.activeJob.spinNumber || 1}`;
+      labelEl.textContent = `Spin #${data.activeJob.spinNumber || 1}`;
+      if (badge) badge.className = "pill warn vs-menu-meta";
     } else if (isConserving) {
-      btn.textContent = "🛡️ Conserving";
+      labelEl.textContent = "Conserving";
+      if (badge) badge.className = "pill vs-menu-meta";
     } else if (data && data.enabled) {
-      btn.textContent = "🔥 Burner ON";
+      labelEl.textContent = "On";
+      if (badge) badge.className = "pill ok vs-menu-meta";
     } else {
-      btn.textContent = "🔥 Token Burner";
+      labelEl.textContent = "Off";
+      if (badge) badge.className = "pill vs-menu-meta";
     }
   }
 
@@ -2857,10 +3091,18 @@
   }
 
   function engineBadgeHtml(engine) {
-    if (engine === "omni-video") return '<span class="engine-badge engine-badge-omni">Omni 1.2</span>';
-    if (engine === "local-video") return '<span class="engine-badge engine-badge-gpu">GTX 1070</span>';
-    if (engine === "colab-video") return '<span class="engine-badge engine-badge-omni">Colab</span>';
+    if (engine === "cel-2d") return '<span class="engine-badge engine-badge-other">Cel 2D</span>';
+    if (engine === "omni-video") return '<span class="engine-badge engine-badge-omni">Omni (Exp)</span>';
+    if (engine === "hybrid-local-paper") return '<span class="engine-badge engine-badge-gpu">Hybrid (Exp)</span>';
+    if (engine === "local-video") return '<span class="engine-badge engine-badge-gpu">GTX 1070 (Exp)</span>';
+    if (engine === "colab-video") return '<span class="engine-badge engine-badge-omni">Colab (Exp)</span>';
     return '<span class="engine-badge engine-badge-other">2D</span>';
+  }
+
+  function truncateShort(str, maxLen) {
+    const s = String(str || "").trim();
+    if (!s || s.length <= maxLen) return s;
+    return `${s.slice(0, Math.max(1, maxLen - 1)).trim()}…`;
   }
 
   function renderPipelineDashboard(data) {
@@ -2881,18 +3123,34 @@
 
     // Topbar live pill
     const topPill = $("pipeline-status-pill");
-    const activeCount = jobs.filter((j) => ["running", "upscaling", "cooling", "queued"].includes(j.status)).length;
+    const topText = $("pipeline-status-text");
+    const activeCount = jobs.filter((j) => ["running", "upscaling", "cooling", "queued", "loading"].includes(j.status)).length;
     if (topPill) {
       topPill.classList.remove("live", "warn");
-      if (remoteJob && ["running", "upscaling", "cooling", "queued"].includes(remoteJob.status)) {
+      const targetTextEl = topText || topPill;
+      if (remoteJob && ["running", "upscaling", "cooling", "queued", "loading"].includes(remoteJob.status)) {
         const pct = Number.isFinite(remoteJob.progressPct) ? `${remoteJob.progressPct}%` : remoteJob.status;
-        topPill.textContent = `📡 GTX 1070: ${pct} · ${scheduled.length} sched`;
+        const projName = remoteJob.projectTitle || remoteJob.projectId || "";
+        const clipTag = remoteJob.clipIndex && remoteJob.totalClips ? ` (${remoteJob.clipIndex}/${remoteJob.totalClips})` : "";
+        if (projName) {
+          targetTextEl.textContent = `GPU ${pct} · ${truncateShort(projName, 22)}${clipTag}`;
+          const clipDetail = [
+            remoteJob.clipIndex && remoteJob.totalClips ? `Clip ${remoteJob.clipIndex}/${remoteJob.totalClips}` : "",
+            remoteJob.clipFile || "",
+          ].filter(Boolean).join(" ");
+          topPill.title = `Rendering: ${projName}${clipDetail ? ` — ${clipDetail}` : ""} · ${remoteJob.status} ${pct} · ${scheduled.length} scheduled`;
+        } else {
+          targetTextEl.textContent = `GPU ${pct} · ${scheduled.length} sched`;
+          topPill.title = `Local GPU Worker: ${remoteJob.status} ${pct} · ${scheduled.length} scheduled`;
+        }
         topPill.classList.add(remoteJob.status === "cooling" ? "warn" : "live");
       } else if (activeCount > 0) {
-        topPill.textContent = `📡 Pipeline: ${activeCount} active · ${scheduled.length} sched`;
+        targetTextEl.textContent = `${activeCount} active · ${scheduled.length} sched`;
+        topPill.title = `${activeCount} active render job(s) · ${scheduled.length} scheduled`;
         topPill.classList.add("live");
       } else {
-        topPill.textContent = `📡 Pipeline: ${scheduled.length} scheduled`;
+        targetTextEl.textContent = `${scheduled.length} scheduled`;
+        topPill.title = `Open live pipeline monitor (${scheduled.length} scheduled)`;
       }
     }
 
@@ -2903,18 +3161,38 @@
       $("pipe-updated-label").textContent = `Updated ${new Date(data.generatedAt || Date.now()).toLocaleTimeString()} · ${tz}`;
     }
 
-    // Omni card
+    // 2D Animation & Blink Shared Library card
+    const a2d = data.animation2d || {};
+    if ($("pipe-2d-pill")) {
+      $("pipe-2d-pill").textContent = a2d.experimentalEnginesEnabled ? "2D + Exp" : "Primary · $0";
+    }
+    if ($("pipe-2d-assets-text")) {
+      $("pipe-2d-assets-text").textContent = `${a2d.totalAssets || 0} assets`;
+    }
+    if ($("pipe-2d-list")) {
+      $("pipe-2d-list").innerHTML = [
+        `<dt>Active Engine</dt><dd>${esc(a2d.primaryEngine === "cel-2d" ? "12fps Cel Sheet Engine" : "2D Paper Craft & Articulated Rigs")}</dd>`,
+        `<dt>Cel Sheets</dt><dd>${esc(a2d.celSheetCount || 0)}</dd>`,
+        `<dt>Blink Rigs / Studio Rigs</dt><dd>${esc(a2d.blinkRigCount || 0)} Blink · ${esc(a2d.studioRigCount || 0)} Studio</dd>`,
+        `<dt>Backdrops &amp; Props</dt><dd>${esc(a2d.backdropCount || 0)} bg · ${esc(a2d.propCount || 0)} props</dd>`,
+        `<dt>Blink Sync</dt><dd>${a2d.blinkAvailable ? "Connected" : "Offline"}</dd>`,
+      ].join("");
+    }
+
+    // Omni card (Experimental)
     const b = omni.budget || {};
     const pctUsed = Math.max(0, Math.min(100, Number(b.percentUsed || 0)));
     if ($("pipe-omni-pill")) {
-      $("pipe-omni-pill").textContent = omni.configured ? (omni.activeJob ? "rendering" : "ready") : "unconfigured";
+      $("pipe-omni-pill").textContent = omni.enabledInDaily
+        ? (omni.configured ? (omni.activeJob ? "rendering" : "daily opt-in") : "unconfigured")
+        : "experimental · off";
     }
     if ($("pipe-omni-budget-text")) {
       $("pipe-omni-budget-text").textContent = `$${Number(b.spentUsd || 0).toFixed(2)} / $${Number(b.monthlyBudgetUsd || 35).toFixed(2)} (${pctUsed.toFixed(1)}%)`;
     }
     if ($("pipe-omni-budget-bar")) $("pipe-omni-budget-bar").value = pctUsed;
     if ($("pipe-omni-detail")) {
-      $("pipe-omni-detail").textContent = `${omni.defaultModel || "gemini-omni-1.2-flash"} · ${b.clipCount || 0} clips ($${Number(b.remainingUsd || 0).toFixed(2)} left) · ${sched.omniPublishTime || "11:30"} slot`;
+      $("pipe-omni-detail").textContent = `${omni.defaultModel || "gemini-omni-1.2-flash"} · ${b.clipCount || 0} clips ($${Number(b.remainingUsd || 0).toFixed(2)} left) · ${omni.enabledInDaily ? "Opted in" : "Off for daily runs"}`;
     }
 
     // Local GPU Worker card
@@ -2923,7 +3201,8 @@
     const usedVram = Math.max(0, totalVram - freeVram);
     const vramPct = totalVram > 0 ? Math.min(100, (usedVram / totalVram) * 100) : 0;
     if ($("pipe-gpu-pill")) {
-      $("pipe-gpu-pill").textContent = !gpu.ok ? "offline" : remoteJob ? remoteJob.status : "idle";
+      const baseState = !gpu.ok ? "offline" : remoteJob ? remoteJob.status : "idle";
+      $("pipe-gpu-pill").textContent = gpu.enabledInDaily ? baseState : `experimental · ${baseState}`;
     }
     if ($("pipe-gpu-temps")) {
       const gt = gpu.gpuTempC ?? "—";
@@ -2935,6 +3214,34 @@
       $("pipe-gpu-vram-text").textContent = totalVram > 0 ? `${freeVram} MB free / ${totalVram} MB` : "—";
     }
     if ($("pipe-gpu-vram-bar")) $("pipe-gpu-vram-bar").value = vramPct;
+
+    const projBox = $("pipe-gpu-project-box");
+    const projTitleEl = $("pipe-gpu-project-title");
+    const projMetaEl = $("pipe-gpu-project-meta");
+    const projOpenBtn = $("pipe-gpu-open-btn");
+    const remoteActive = remoteJob && ["queued", "running", "cooling", "upscaling", "encoding", "loading"].includes(remoteJob.status);
+    if (projBox) {
+      projBox.hidden = !remoteActive;
+      if (remoteActive) {
+        if (projTitleEl) {
+          projTitleEl.textContent = remoteJob.projectTitle || remoteJob.projectId || "External GPU Job";
+          projTitleEl.title = remoteJob.projectTitle || remoteJob.projectId || "";
+        }
+        if (projMetaEl) {
+          const metaParts = [];
+          if (remoteJob.clipIndex && remoteJob.totalClips) metaParts.push(`Clip ${remoteJob.clipIndex}/${remoteJob.totalClips}`);
+          if (remoteJob.clipFile) metaParts.push(remoteJob.clipFile);
+          if (remoteJob.projectId) metaParts.push(remoteJob.projectId);
+          else if (remoteJob.prompt) metaParts.push(truncateShort(remoteJob.prompt, 64));
+          projMetaEl.textContent = metaParts.join(" · ") || remoteJob.id || "—";
+          projMetaEl.title = metaParts.join(" · ");
+        }
+        if (projOpenBtn) {
+          projOpenBtn.hidden = !remoteJob.projectId;
+          projOpenBtn.setAttribute("data-pipe-open", remoteJob.projectId || "");
+        }
+      }
+    }
 
     const jobPct = remoteJob && Number.isFinite(remoteJob.progressPct) ? remoteJob.progressPct : 0;
     if ($("pipe-gpu-job-label")) {
@@ -2951,7 +3258,9 @@
     if ($("pipe-gpu-detail")) {
       $("pipe-gpu-detail").textContent = remoteJob && remoteJob.message
         ? remoteJob.message
-        : `Local LTX-Video I2V + RealESRGAN x2 · ${sched.challengerPublishTime || "17:30"} slot`;
+        : gpu.enabledInDaily
+          ? "Experimental local I2V (daily opt-in active)"
+          : "Experimental local I2V (off for daily runs)";
     }
 
     // Cadence card
@@ -2959,14 +3268,14 @@
       $("pipe-burner-pill").textContent = sched.burnerEnabled ? "Burner: ON" : "Burner: OFF";
     }
     if ($("pipe-cadence-list")) {
-      const nextOmni = sched.nextSlots ? formatLocalSlot(sched.nextSlots.omniPublishAt, tz) : "—";
-      const nextGpu = sched.nextSlots ? formatLocalSlot(sched.nextSlots.challengerPublishAt, tz) : "—";
+      const nextPrimary = sched.nextSlots ? formatLocalSlot(sched.nextSlots.omniPublishAt, tz) : "—";
+      const expMode = sched.experimentalEnginesEnabled ? "Experimental ON" : "2D Only (GPU/Omni Off)";
       $("pipe-cadence-list").innerHTML = [
         `<dt>Daily Timer</dt><dd>${esc(sched.timerSchedule || "06:00 local")}</dd>`,
-        `<dt>Engines</dt><dd>${esc(sched.shortVisualEngine || "hybrid-local-paper")} + ${esc(sched.challengerVisualEngine || "local-video")}</dd>`,
-        `<dt>Next Omni Slot</dt><dd>${esc(nextOmni)}</dd>`,
-        `<dt>Next GPU Slot</dt><dd>${esc(nextGpu)}</dd>`,
-        `<dt>Auto-Schedule</dt><dd>${sched.schedulePublishing ? "Enabled (staggered)" : "Immediate"}</dd>`,
+        `<dt>Daily Engine</dt><dd>${esc(sched.shortVisualEngine || "layered-2d")}</dd>`,
+        `<dt>Mode</dt><dd>${esc(expMode)}</dd>`,
+        `<dt>Next Publish Slot</dt><dd>${esc(nextPrimary)}</dd>`,
+        `<dt>Auto-Schedule</dt><dd>${sched.schedulePublishing ? "Enabled" : "Immediate"}</dd>`,
       ].join("");
     }
 
@@ -3026,19 +3335,28 @@
         const isTerminal = ["completed", "needs_attention", "failed", "cancelled", "failed_over"].includes(r.stage);
         const canRetry = ["needs_attention", "failed", "cancelled", "failed_over"].includes(r.stage);
         const canCancel = !isTerminal;
+        const displayTitle = r.projectTitle || r.projectId;
+        const showSlug = r.projectTitle && r.projectTitle !== r.projectId;
+        const clipMeta = [
+          r.clipNumber && r.totalClips ? `Clip ${r.clipNumber}/${r.totalClips}` : "",
+          r.activeRemoteClipFile || r.activeClipFile || "",
+        ].filter(Boolean).join(" · ");
+        const subMeta = [clipMeta, showSlug ? r.projectId : ""].filter(Boolean).join(" · ");
         return `<div class="pipeline-row">
           <div class="pipeline-row-head">
-            <span class="pipeline-row-title">${esc(r.projectId)}</span>
+            <span class="pipeline-row-title">${esc(displayTitle)}</span>
             <span class="pill ${stageClass(r.stage)}">${esc(r.stage)}</span>
           </div>
+          ${subMeta ? `<div class="pipeline-row-slug">${esc(subMeta)}</div>` : ""}
           <div class="pipeline-row-meta">
             ${engineBadgeHtml(r.engine)}
             <span>${esc(r.lastMessage || "")}</span>
             ${r.gracefulPublish ? `<span class="pill stage-pill-warn">Graceful publish</span>` : ""}
             ${r.failoverReplacementProjectId ? `<span>→ Next topic: ${esc(r.failoverReplacementProjectId)}</span>` : ""}
             ${r.youtube && r.youtube.url ? `<a class="pipe-link" href="${esc(r.youtube.url)}" target="_blank" rel="noopener">YouTube ↗</a>` : ""}
-            ${canRetry ? `<button class="btn" type="button" data-pipe-retry="${esc(r.id)}">↻ Retry</button>` : ""}
-            ${canCancel ? `<button class="btn" type="button" data-pipe-cancel="${esc(r.id)}">✕ Cancel</button>` : ""}
+            <button class="btn btn-sm" type="button" data-pipe-open="${esc(r.projectId)}">Open</button>
+            ${canRetry ? `<button class="btn btn-sm" type="button" data-pipe-retry="${esc(r.id)}">Retry</button>` : ""}
+            ${canCancel ? `<button class="btn btn-sm btn-ghost" type="button" data-pipe-cancel="${esc(r.id)}">Cancel</button>` : ""}
           </div>
         </div>`;
       });
@@ -3140,8 +3458,9 @@
     const pill = $("pipeline-status-pill");
     if (pill) {
       pill.addEventListener("click", () => {
-        const tabBtn = $("tab-pipeline");
-        if (tabBtn) tabBtn.click();
+        if ($("manual-workspace") && !$("manual-workspace").hidden) setStudioMode("auto");
+        activateStageTab("pipeline");
+        loadPipelineDashboard().catch(() => {});
       });
     }
     const refreshBtn = $("pipeline-refresh-btn");
@@ -3251,8 +3570,87 @@
     }, 5000);
   }
 
+  function setStudioMode(mode) {
+    const isManual = mode === "manual";
+    const autoBtn = $("mode-auto-btn");
+    const manBtn = $("mode-manual-btn");
+    const autoWs = $("auto-workspace");
+    const manWs = $("manual-workspace");
+    const modeSwitch = $("studio-mode-switch");
+    if (autoBtn) {
+      autoBtn.classList.toggle("active", !isManual);
+      autoBtn.setAttribute("aria-selected", !isManual ? "true" : "false");
+    }
+    if (manBtn) {
+      manBtn.classList.toggle("active", isManual);
+      manBtn.setAttribute("aria-selected", isManual ? "true" : "false");
+    }
+    if (modeSwitch) glideTrack(modeSwitch, isManual ? manBtn : autoBtn);
+    if (autoWs) {
+      autoWs.hidden = isManual;
+      if (!isManual) replayStageEnter(autoWs);
+    }
+    if (manWs) {
+      manWs.hidden = !isManual;
+      if (isManual) replayStageEnter(manWs);
+    }
+    if (isManual && window.__ManualStudio && typeof window.__ManualStudio.onActivate === "function") {
+      window.__ManualStudio.onActivate(state.currentProject);
+    } else if (!isManual && window.__ManualStudio && typeof window.__ManualStudio.pause === "function") {
+      window.__ManualStudio.pause();
+    }
+    requestAnimationFrame(syncAllGliders);
+  }
+
+  function openManualEditor({ sceneId = "", sec = 0 } = {}) {
+    setStudioMode("manual");
+    if (window.__ManualStudio && typeof window.__ManualStudio.openScene === "function") {
+      window.__ManualStudio.openScene({
+        projectId: state.currentProject ? state.currentProject.id : "",
+        sceneId,
+        sec,
+      });
+    }
+  }
+
+  window.__VideoStudioBridge = {
+    getState: () => state,
+    api,
+    showToast,
+    loadProject,
+    triggerBuild,
+    setStudioMode,
+    openManualEditor,
+  };
+
+  if ($("mode-auto-btn")) {
+    $("mode-auto-btn").addEventListener("click", () => setStudioMode("auto"));
+  }
+  if ($("mode-manual-btn")) {
+    $("mode-manual-btn").addEventListener("click", () => setStudioMode("manual"));
+  }
+  if ($("edit-animation-btn")) {
+    $("edit-animation-btn").addEventListener("click", () => {
+      const p = state.currentProject;
+      if (!p || !p.storyboard || !Array.isArray(p.storyboard.scenes) || !p.storyboard.scenes.length) {
+        showToast("Select a project with scenes first.");
+        return;
+      }
+      const vid = $("video-player");
+      const curSec = vid && Number.isFinite(vid.currentTime) ? vid.currentTime : 0;
+      const hit = sceneAtTime(curSec);
+      const sceneId = hit ? hit.sceneId : p.storyboard.scenes[0].id;
+      const offsetSec = hit ? Math.max(0, Number((curSec - (hit.startSec || 0)).toFixed(2))) : 0;
+      openManualEditor({ sceneId, sec: offsetSec });
+    });
+  }
+
+  initStudioMenus();
+  initDialogBackdropClose();
   bindEvents();
   bindBurnerEvents();
   bindPipelineEvents();
+  window.addEventListener("resize", syncAllGliders);
+  requestAnimationFrame(syncAllGliders);
   Promise.all([refreshVoices(), loadProjects(), refreshBurnerBadge(), loadPipelineDashboard()]).catch(() => {});
 })();

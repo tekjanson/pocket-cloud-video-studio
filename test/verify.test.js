@@ -2695,11 +2695,12 @@ test("daily-pipeline routes 9:16 Shorts to omni-video within budget and falls ba
       fetchFn: async () => ({ ok: true, status: 200, text: async () => mockFeed, json: async () => ({ hits: [] }) }),
     });
 
-    // 1. Within budget (unpaired, explicit omni-video): 9:16 -> omni-video, 16:9 -> layered-2d
+    // 1. Within budget (unpaired, explicit experimental omni-video): 9:16 -> omni-video, 16:9 -> layered-2d
     const r1 = await daily.triggerRun({
       topic: "deep sea biology",
       formats: ["9:16", "16:9"],
       shortVisualEngine: "omni-video",
+      allowExperimental: true,
       includeHackerNews: false,
       pairedTrainingLoop: false,
       autoPublish: false,
@@ -2707,9 +2708,9 @@ test("daily-pipeline routes 9:16 Shorts to omni-video within budget and falls ba
     assert.equal(r1.run.runs[0].format, "9:16");
     assert.equal(r1.run.runs[0].visualEngine, "omni-video");
     assert.equal(r1.run.runs[1].format, "16:9");
-    assert.equal(r1.run.runs[1].visualEngine, "layered-2d");
+    assert.equal(r1.run.runs[1].visualEngine, "cel-2d");
 
-    // 2. Over budget: 9:16 falls back cleanly to hybrid-local-paper with reason
+    // 2. Over budget: 9:16 falls back cleanly to layered-2d with reason
     mockWithinBudget = false;
     const mockFeed2 = `<?xml version="1.0"?><rss version="2.0"><channel><item><title>Giant squid spotted near canyon</title><link>https://example.com/squid-2</link><description>Rare sighting</description></item></channel></rss>`;
     const daily2 = createDailyPipeline({
@@ -2725,10 +2726,11 @@ test("daily-pipeline routes 9:16 Shorts to omni-video within budget and falls ba
       topic: "deep sea biology",
       formats: ["9:16"],
       shortVisualEngine: "omni-video",
+      allowExperimental: true,
       includeHackerNews: false,
       autoPublish: false,
     });
-    assert.equal(r2.run.runs[0].visualEngine, "hybrid-local-paper");
+    assert.equal(r2.run.runs[0].visualEngine, "layered-2d");
     assert.match(r2.run.runs[0].visualFallbackReason, /budget cap/i);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -2839,11 +2841,12 @@ test("daily-pipeline pairedTrainingLoop supports both dual-upload (default) and 
       },
     });
 
-    // Mode 1: Private challenger (default publishChallenger: false)
+    // Mode 1: Private challenger (default publishChallenger: false, explicit experimental opt-in)
     const privRes = await daily.triggerRun({
       topic: "deep sea biology",
       formats: ["9:16"],
       shortVisualEngine: "omni-video",
+      allowExperimental: true,
       includeHackerNews: false,
       pairedTrainingLoop: true,
       autoPublish: true,
@@ -2859,11 +2862,12 @@ test("daily-pipeline pairedTrainingLoop supports both dual-upload (default) and 
     assert.equal(agyCalls[1].pairedOmniProjectId, privRes.run.runs[0].projectId);
     assert.equal(agyCalls[1].dailyExperiment.id, mockExperiment.id);
 
-    // Mode 2: Dual-upload challenger (opt-in publishChallenger: true)
+    // Mode 2: Dual-upload challenger (opt-in publishChallenger: true, explicit experimental opt-in)
     const dualRes = await daily.triggerRun({
       topic: "goblin shark anatomy",
       formats: ["9:16"],
       shortVisualEngine: "omni-video",
+      allowExperimental: true,
       includeHackerNews: false,
       pairedTrainingLoop: true,
       publishChallenger: true,

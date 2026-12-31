@@ -80,6 +80,36 @@ describe("StageKit comic FX & expression upgrades", () => {
     assert.match(el.innerHTML, /REAL SCIENCE/);
   });
 
+  it("renderComicCutawayBubble dynamically fits long step labels and badge text without overflow", () => {
+    const el = { innerHTML: "" };
+    const on = StageKit.renderComicCutawayBubble(el, 3.0, {
+      startSec: 1.5,
+      endSec: 5.5,
+      width: 616,
+      height: 184,
+      title: "HIGH-STAKES DEFENSE",
+      badge: "BIOLOGY LAB",
+      steps: [
+        { label: "2. PRESSURE SPIKES", sub: "behind the eyes", color: "#fecaca" },
+        { label: "BLOOD COMPOUNDS", sub: "foul flavor", color: "#fed7aa" },
+        { label: "COYOTE DETERRENT", sub: "awful to canines", color: "#fde68a" },
+      ],
+    });
+    assert.equal(on.active, true);
+    assert.match(el.innerHTML, /2\. PRESSURE SPIKES/);
+    assert.match(el.innerHTML, /BLOOD COMPOUNDS/);
+    assert.match(el.innerHTML, /COYOTE DETERRENT/);
+    // Dynamic badge width > 106px for "BIOLOGY LAB"
+    const badgeRect = el.innerHTML.match(/width="([\d.]+)" height="28" rx="14" fill="#ff6126"/);
+    assert.ok(badgeRect && Number(badgeRect[1]) > 110, `expected dynamic badge width > 110, got ${badgeRect && badgeRect[1]}`);
+    // Label fonts must shrink below the old hardcoded 22px for 16-18 char labels
+    const labelMatches = [...el.innerHTML.matchAll(/font-size="(\d+)" font-weight="900" font-family="Noto Sans, system-ui, sans-serif" fill="#2c1a10"[^>]*>(?:2\. PRESSURE SPIKES|BLOOD COMPOUNDS|COYOTE DETERRENT)</g)];
+    assert.equal(labelMatches.length, 3);
+    for (const m of labelMatches) {
+      assert.ok(Number(m[1]) <= 16, `expected shrunk label font <= 16px, got ${m[1]}`);
+    }
+  });
+
   it("stepExpression renders jawDropMouth only on shocked/hit and sparkles on smug", () => {
     const calm = StageKit.stepExpression(null, null, 1.0, {
       actorId: "toad",
@@ -155,5 +185,18 @@ describe("cute-paper-engine reusable VS builder", () => {
     assert.ok(sb.tags.length >= 10);
     assert.equal(sb.lifeRules.enforcePhysicsFluidity, true);
     assert.equal(sb.lifeRules.enforceCraftSoul, true);
+  });
+
+  it("defaults cutawaySpec disabled and boilStrength <= 0.25 to prevent unreadable cards and motion jitter", () => {
+    const html = buildCutePaperVsStageHtml({
+      mode: "blast",
+      title: "No Cutaway Default",
+      durationSec: 4.5,
+      cast,
+      sceneMap: { lighting: { rimDir: [-0.6, -0.7] } },
+    });
+    assert.match(html, /const CUTAWAY = \{"enabled":false\};/);
+    assert.match(html, /"boilStrength":0\.24/);
+    assert.match(html, /"boilFps":4/);
   });
 });

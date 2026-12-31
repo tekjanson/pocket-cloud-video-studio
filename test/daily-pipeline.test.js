@@ -121,6 +121,7 @@ test("dailyPipeline prioritizes viewer requests in ideaQueue and never downgrade
   pipeline.updateConfig({
     enabled: true,
     formats: ["9:16"],
+    experimentalEnginesEnabled: true,
     shortVisualEngine: "omni-video",
     challengerVisualEngine: "local-video",
     pairedTrainingLoop: true,
@@ -387,6 +388,7 @@ test("video-studio server GET /api/pipeline/dashboard returns schedule, engines,
       dailyPipeline: {
         enabled: true,
         formats: ["9:16"],
+        experimentalEnginesEnabled: true,
         shortVisualEngine: "omni-video",
         challengerVisualEngine: "local-video",
         schedulePublishing: true,
@@ -465,6 +467,15 @@ test("video-studio server GET /api/pipeline/dashboard returns schedule, engines,
     assert.equal(dash.scheduledVideos.length, 1);
     assert.equal(dash.ideas.length, 1);
     assert.equal(dash.activeJobs.some((j) => j.id === "lv-test-99"), true);
+    assert.ok(dash.animation2d && typeof dash.animation2d.totalAssets === "number");
+    assert.equal(dash.engines.omni.experimental, true);
+    assert.equal(dash.engines.localGpu.experimental, true);
+
+    const libRes = await fetch(`${base}/api/2d-library`);
+    assert.equal(libRes.status, 200);
+    const lib = await libRes.json();
+    assert.equal(lib.ok, true);
+    assert.ok(lib.counts && typeof lib.counts.total === "number");
   } finally {
     await app.stop();
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -573,9 +584,9 @@ test("triggerLongFormHub creates 16:9 Hub, wires companions & activeHubProjectId
     assert.equal(hubRes.ok, true);
     assert.equal(hubRes.companionShorts.length, 1);
     assert.equal(hubRes.queuedSpokeIdeas.length, 2);
-    // Legacy hybrid-2d-omni auto-migrates to hybrid-local-paper (100% local GPU + 2D paper craft)
-    assert.equal(hubArg.visualEngine, "hybrid-local-paper");
-    assert.equal(dp.getConfig().longFormVisualEngine, "hybrid-local-paper");
+    // Legacy hybrid-2d-omni auto-migrates to cel-2d (2D-only daily default; experimental engines off)
+    assert.equal(hubArg.visualEngine, "cel-2d");
+    assert.equal(dp.getConfig().longFormVisualEngine, "cel-2d");
     assert.equal(hubArg.targetMinSec, 540);
     assert.equal(hubArg.targetMaxSec, 660);
 
@@ -669,12 +680,16 @@ test("triggerLongFormHub creates 16:9 Hub, wires companions & activeHubProjectId
   }
 });
 
-test("DEFAULT_DAILY_CONFIG defaults to hybrid-local-paper and runs single local Short without Omni pair", async () => {
+test("DEFAULT_DAILY_CONFIG defaults to cel-2d with Omni Reference Director on and experimental engines off", async () => {
   const { createProjectStore } = require("../lib/project-store");
   const { DEFAULT_DAILY_CONFIG } = require("../lib/daily-pipeline");
-  assert.equal(DEFAULT_DAILY_CONFIG.shortVisualEngine, "hybrid-local-paper");
-  assert.equal(DEFAULT_DAILY_CONFIG.longFormVisualEngine, "hybrid-local-paper");
+  assert.equal(DEFAULT_DAILY_CONFIG.shortVisualEngine, "cel-2d");
+  assert.equal(DEFAULT_DAILY_CONFIG.longFormVisualEngine, "cel-2d");
+  assert.equal(DEFAULT_DAILY_CONFIG.experimentalEnginesEnabled, false);
+  assert.equal(DEFAULT_DAILY_CONFIG.omniRefDirectorEnabled, true);
   assert.equal(DEFAULT_DAILY_CONFIG.pairedTrainingLoop, false);
+  assert.equal(DEFAULT_DAILY_CONFIG.publishChallenger, false);
+  assert.equal(DEFAULT_DAILY_CONFIG.sharedAssetLibrarySync, true);
 
   const tmp = makeTmpDir("vs-local-default-");
   try {
@@ -690,22 +705,41 @@ test("DEFAULT_DAILY_CONFIG defaults to hybrid-local-paper and runs single local 
           return { ok: true, runId: "local-run-1", agySessionId: "local-sess-1" };
         },
         startDailyPairedAuthoring: async () => {
-          throw new Error("Should not spawn Omni pair when defaulting to hybrid-local-paper");
+          throw new Error("Should not spawn Omni pair when defaulting to cel-2d");
         },
       },
       fetchFn: async () => ({ ok: true, text: async () => "<rss></rss>", json: async () => [] }),
     });
     const cfg = dp.getConfig();
-    assert.equal(cfg.shortVisualEngine, "hybrid-local-paper");
-    assert.equal(cfg.longFormVisualEngine, "hybrid-local-paper");
+    assert.equal(cfg.shortVisualEngine, "cel-2d");
+    assert.equal(cfg.longFormVisualEngine, "cel-2d");
+    assert.equal(cfg.experimentalEnginesEnabled, false);
+    assert.equal(cfg.omniRefDirectorEnabled, true);
     assert.equal(cfg.pairedTrainingLoop, false);
+
+    // Non-2D daily config coerced back to cel-2d when experimentalEnginesEnabled is false
+    const coerced = dp.updateConfig({
+      shortVisualEngine: "omni-video",
+      longFormVisualEngine: "local-video",
+      pairedTrainingLoop: true,
+      publishChallenger: true,
+    });
+    assert.equal(coerced.shortVisualEngine, "cel-2d");
+    assert.equal(coerced.longFormVisualEngine, "cel-2d");
+    assert.equal(coerced.pairedTrainingLoop, false);
+    assert.equal(coerced.publishChallenger, false);
 
     const out = await dp.triggerRun({ topic: "Why Axolotls Regrow Limbs", formats: ["9:16"], ignoreCooldown: true });
     assert.equal(out.ok, true);
     assert.equal(out.run.runs.length, 1);
-    assert.equal(out.run.runs[0].visualEngine, "hybrid-local-paper");
+    assert.equal(out.run.runs[0].visualEngine, "cel-2d");
     assert.equal(calls.length, 1);
-    assert.equal(calls[0].visualEngine, "hybrid-local-paper");
+    assert.equal(calls[0].visualEngine, "cel-2d");
+
+    // layered-2d daily engine is still first-class and allowed without experimental opt-in
+    const l2Out = await dp.triggerRun({ topic: "Blink Dash Physics", formats: ["9:16"], shortVisualEngine: "layered-2d", ignoreCooldown: true });
+    assert.equal(l2Out.ok, true);
+    assert.equal(l2Out.run.runs[0].visualEngine, "layered-2d");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -715,7 +749,7 @@ test("DEFAULT_DAILY_CONFIG exposes auto-repair & cadence failover defaults and c
   const { DEFAULT_DAILY_CONFIG } = require("../lib/daily-pipeline");
   assert.equal(DEFAULT_DAILY_CONFIG.autoRepairEnabled, true);
   assert.equal(DEFAULT_DAILY_CONFIG.cadenceFailoverEnabled, true);
-  assert.equal(DEFAULT_DAILY_CONFIG.cadenceMaxFailoversPerDay, 2);
+  assert.equal(DEFAULT_DAILY_CONFIG.cadenceMaxFailoversPerDay, 1);
   assert.equal(DEFAULT_DAILY_CONFIG.cadenceGracefulMinAuditScore, 68);
 
   const tmp = makeTmpDir("vs-cadence-cfg-");
@@ -724,7 +758,7 @@ test("DEFAULT_DAILY_CONFIG exposes auto-repair & cadence failover defaults and c
     const cfg = dp.getConfig();
     assert.equal(cfg.autoRepairEnabled, true);
     assert.equal(cfg.cadenceFailoverEnabled, true);
-    assert.equal(cfg.cadenceMaxFailoversPerDay, 2);
+    assert.equal(cfg.cadenceMaxFailoversPerDay, 1);
     assert.equal(cfg.cadenceGracefulMinAuditScore, 68);
 
     const updatedHigh = dp.updateConfig({

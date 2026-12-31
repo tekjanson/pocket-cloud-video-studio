@@ -704,7 +704,7 @@ test("art-templates VM runtime preserves every letter 's' in captions and applyP
     Risograph: "Ree-so-graph",
     NimBLE: "Nimble",
   });
-  assert.equal(spoken, "Check at tech janson and Ree-so-graph on Nimble, live!");
+  assert.equal(spoken, "Check at example user and Ree-so-graph on Nimble, live!");
 
   // Execute living actor choreography across 20% / 55% / 85% beats in VM and confirm real actor + part updates
   const livingHtml = buildArtTemplateHtml({ template: "art-watercolor", actorScene: "wake-shed", bgImage: "wc-1-shed.jpg" }, { durationSec: 6 });

@@ -239,6 +239,305 @@ test("pipeline-runner re-attaches and rescues completed GPU host job across rest
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
+test("pipeline-runner preserves activeRemoteJobId across earlier cached clip on restart", async () => {
+  const tmp = makeTmpDir("pr-resume-multi-");
+  const store = createProjectStore({ dataDir: tmp });
+  const statePath = path.join(tmp, "pipeline-runs.json");
+  const proj = seedProject(store, "resume-multi-gpu", "local-video");
+  const sb = store.getProject("resume-multi-gpu").storyboard;
+  sb.scenes = [
+    {
+      id: "s01",
+      narration: "One.",
+      visual: { type: "local-video", engine: "ltx-i2v", src: "clip-01.mp4", keyframe: "kf-01.jpg", prompt: "Prompt 1", width: 512, height: 896, durationSec: 3.8 },
+    },
+    {
+      id: "s03",
+      narration: "Three.",
+      visual: { type: "local-video", engine: "ltx-i2v", src: "clip-03.mp4", keyframe: "kf-01.jpg", prompt: "Prompt 3", width: 512, height: 896, durationSec: 3.8 },
+    },
+    {
+      id: "s06",
+      narration: "Six.",
+      visual: { type: "local-video", engine: "ltx-i2v", src: "clip-06.mp4", keyframe: "kf-01.jpg", prompt: "Prompt 6", width: 512, height: 896, durationSec: 3.8 },
+    },
+  ];
+  store.saveStoryboard("resume-multi-gpu", sb);
+  fs.writeFileSync(path.join(proj.assetsDir, "clip-01.mp4"), Buffer.alloc(2048, 1));
+
+  const submittedPrompts = [];
+  const downloaded = [];
+
+  fs.writeFileSync(
+    statePath,
+    JSON.stringify({
+      version: 1,
+      runs: [
+        {
+          id: "pr-crash-multi",
+          projectId: "resume-multi-gpu",
+          engine: "local-video",
+          priority: 2,
+          stage: "rendering_clips",
+          autoPublish: false,
+          activeClipIndex: 1,
+          activeClipFile: "clip-03.mp4",
+          activeRemoteJobId: "lv-survivor-03",
+          activeRemoteUrl: "http://192.0.2.187:8883",
+          clipRetries: {},
+          buildRetries: 0,
+          voiceHealAttempts: 0,
+          logs: [],
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+      ],
+    })
+  );
+
+  const runner = createPipelineRunner({
+    store,
+    statePath,
+    pollIntervalMs: 60000,
+    localVideoClient: {
+      baseUrl: "http://192.0.2.187:8883",
+      getRemoteJob: async (id) => (id === "lv-survivor-03" ? { id, status: "completed", progressPct: 100 } : null),
+      downloadClip: async ({ jobId, outPath }) => {
+        downloaded.push({ jobId, file: path.basename(outPath) });
+        fs.writeFileSync(outPath, Buffer.alloc(2048, 3));
+        return { ok: true, outPath, bytes: 2048 };
+      },
+      submitClip: async ({ prompt }) => {
+        submittedPrompts.push(prompt);
+        return { jobId: "lv-new-06", submitUrl: "http://192.0.2.187:8883", engine: "ltx-i2v", durationSec: 3.8, job: { id: "lv-new-06", status: "queued" } };
+      },
+      waitAndDownloadClip: async ({ jobId, outPath }) => {
+        downloaded.push({ jobId, file: path.basename(outPath) });
+        fs.writeFileSync(outPath, Buffer.alloc(2048, 6));
+        return { ok: true, outPath, jobId, sizeBytes: 2048 };
+      },
+    },
+  });
+
+  await runner.tick();
+  assert.deepEqual(submittedPrompts, ["Prompt 6"]);
+  assert.deepEqual(downloaded, [
+    { jobId: "lv-survivor-03", file: "clip-03.mp4" },
+    { jobId: "lv-new-06", file: "clip-06.mp4" },
+  ]);
+  assert.equal(runner.getRun("pr-crash-multi").stage, "building_final");
+  assert.equal(runner.getRun("pr-crash-multi").activeRemoteJobId, "");
+  assert.equal(runner.getRun("pr-crash-multi").activeRemoteClipFile, "");
+
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test("pipeline-runner discovers and rescues matching completed remote job when activeRemoteJobId is empty", async () => {
+  const tmp = makeTmpDir("pr-discover-");
+  const store = createProjectStore({ dataDir: tmp });
+  const statePath = path.join(tmp, "pipeline-runs.json");
+  const proj = seedProject(store, "discover-gpu", "local-video");
+  const sb = store.getProject("discover-gpu").storyboard;
+  sb.scenes = [
+    {
+      id: "s01",
+      narration: "One.",
+      visual: { type: "local-video", engine: "ltx-i2v", src: "clip-01.mp4", keyframe: "kf-01.jpg", prompt: "Prompt 1", width: 512, height: 896, durationSec: 3.8 },
+    },
+    {
+      id: "s03",
+      narration: "Three.",
+      visual: { type: "local-video", engine: "ltx-i2v", src: "clip-03.mp4", keyframe: "kf-01.jpg", prompt: "Horned lizard desert shot", width: 512, height: 896, durationSec: 3.8 },
+    },
+  ];
+  store.saveStoryboard("discover-gpu", sb);
+  fs.writeFileSync(path.join(proj.assetsDir, "clip-01.mp4"), Buffer.alloc(2048, 1));
+
+  const nowIso = new Date().toISOString();
+  const nowSec = Math.floor(Date.now() / 1000);
+  let submitCalls = 0;
+  let downloadedJobId = "";
+
+  fs.writeFileSync(
+    statePath,
+    JSON.stringify({
+      version: 1,
+      runs: [
+        {
+          id: "pr-discover-1",
+          projectId: "discover-gpu",
+          engine: "local-video",
+          priority: 2,
+          stage: "rendering_clips",
+          autoPublish: false,
+          activeClipIndex: 0,
+          activeClipFile: "clip-01.mp4",
+          activeRemoteJobId: "",
+          activeRemoteUrl: "",
+          clipRetries: {},
+          buildRetries: 0,
+          voiceHealAttempts: 0,
+          logs: [],
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+      ],
+    })
+  );
+
+  const runner = createPipelineRunner({
+    store,
+    statePath,
+    pollIntervalMs: 60000,
+    localVideoClient: {
+      baseUrl: "http://192.0.2.187:8883",
+      listRemoteJobs: async () => [
+        {
+          id: "lv-orphan-old",
+          status: "completed",
+          engine: "ltx-i2v",
+          prompt: "Horned lizard desert shot",
+          width: 512,
+          height: 896,
+          createdAt: nowSec - 10,
+          completedAt: nowSec - 5,
+        },
+        {
+          id: "lv-orphan-newest",
+          status: "completed",
+          engine: "ltx-i2v",
+          prompt: "Horned lizard desert shot",
+          width: 512,
+          height: 896,
+          createdAt: nowSec,
+          completedAt: nowSec + 5,
+        },
+        {
+          id: "lv-wrong-orient",
+          status: "completed",
+          engine: "ltx-i2v",
+          prompt: "Horned lizard desert shot",
+          width: 896,
+          height: 512,
+          createdAt: nowSec + 20,
+          completedAt: nowSec + 25,
+        },
+      ],
+      downloadClip: async ({ jobId, outPath }) => {
+        downloadedJobId = jobId;
+        fs.writeFileSync(outPath, Buffer.alloc(2048, 4));
+        return { ok: true, outPath, bytes: 2048 };
+      },
+      submitClip: async () => {
+        submitCalls += 1;
+        throw new Error("submitClip MUST NOT be called when a matching completed job exists!");
+      },
+    },
+  });
+
+  await runner.tick();
+  assert.equal(submitCalls, 0);
+  assert.equal(downloadedJobId, "lv-orphan-newest");
+  assert.equal(runner.getRun("pr-discover-1").stage, "building_final");
+  assert.equal(runner.getRun("pr-discover-1").activeRemoteJobId, "");
+
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test("pipeline-runner clears stale activeRemoteJobId on its own cached clip without misapplying it to next clip", async () => {
+  const tmp = makeTmpDir("pr-stale-owned-");
+  const store = createProjectStore({ dataDir: tmp });
+  const statePath = path.join(tmp, "pipeline-runs.json");
+  const proj = seedProject(store, "stale-owned-gpu", "local-video");
+  const sb = store.getProject("stale-owned-gpu").storyboard;
+  sb.scenes = [
+    {
+      id: "s01",
+      narration: "One.",
+      visual: { type: "local-video", engine: "ltx-i2v", src: "clip-01.mp4", keyframe: "kf-01.jpg", prompt: "Prompt 1", width: 512, height: 896, durationSec: 3.8 },
+    },
+    {
+      id: "s03",
+      narration: "Three.",
+      visual: { type: "local-video", engine: "ltx-i2v", src: "clip-03.mp4", keyframe: "kf-01.jpg", prompt: "Prompt 3", width: 512, height: 896, durationSec: 3.8 },
+    },
+    {
+      id: "s06",
+      narration: "Six.",
+      visual: { type: "local-video", engine: "ltx-i2v", src: "clip-06.mp4", keyframe: "kf-01.jpg", prompt: "Prompt 6", width: 512, height: 896, durationSec: 3.8 },
+    },
+  ];
+  store.saveStoryboard("stale-owned-gpu", sb);
+  fs.writeFileSync(path.join(proj.assetsDir, "clip-01.mp4"), Buffer.alloc(2048, 1));
+  fs.writeFileSync(path.join(proj.assetsDir, "clip-03.mp4"), Buffer.alloc(2048, 3));
+
+  let getRemoteCalls = 0;
+  let downloadCalls = 0;
+  const submittedPrompts = [];
+
+  fs.writeFileSync(
+    statePath,
+    JSON.stringify({
+      version: 1,
+      runs: [
+        {
+          id: "pr-stale-owned",
+          projectId: "stale-owned-gpu",
+          engine: "local-video",
+          priority: 2,
+          stage: "rendering_clips",
+          autoPublish: false,
+          activeClipIndex: 1,
+          activeClipFile: "clip-03.mp4",
+          activeRemoteJobId: "lv-old-03",
+          activeRemoteUrl: "http://192.0.2.187:8883",
+          clipRetries: {},
+          buildRetries: 0,
+          voiceHealAttempts: 0,
+          logs: [],
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+      ],
+    })
+  );
+
+  const runner = createPipelineRunner({
+    store,
+    statePath,
+    pollIntervalMs: 60000,
+    localVideoClient: {
+      baseUrl: "http://192.0.2.187:8883",
+      getRemoteJob: async () => {
+        getRemoteCalls += 1;
+        return { id: "lv-old-03", status: "completed", progressPct: 100 };
+      },
+      downloadClip: async () => {
+        downloadCalls += 1;
+        throw new Error("downloadClip MUST NOT be called for stale lv-old-03 on clip-06!");
+      },
+      submitClip: async ({ prompt }) => {
+        submittedPrompts.push(prompt);
+        return { jobId: "lv-new-06", submitUrl: "http://192.0.2.187:8883", engine: "ltx-i2v", durationSec: 3.8, job: { id: "lv-new-06", status: "queued" } };
+      },
+      waitAndDownloadClip: async ({ jobId, outPath }) => {
+        fs.writeFileSync(outPath, Buffer.alloc(2048, 6));
+        return { ok: true, outPath, jobId, sizeBytes: 2048 };
+      },
+    },
+  });
+
+  await runner.tick();
+  assert.equal(getRemoteCalls, 0);
+  assert.equal(downloadCalls, 0);
+  assert.deepEqual(submittedPrompts, ["Prompt 6"]);
+  assert.equal(runner.getRun("pr-stale-owned").stage, "building_final");
+  assert.equal(runner.getRun("pr-stale-owned").activeRemoteJobId, "");
+  assert.equal(runner.getRun("pr-stale-owned").activeRemoteClipFile, "");
+
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
 test("pipeline-runner auto-steps down resolution on CUDA OOM and retries cleanly", async () => {
   const tmp = makeTmpDir("pr-oom-");
   const store = createProjectStore({ dataDir: tmp });
@@ -1774,6 +2073,7 @@ test("colab 503 auto-fails over to local-video on GPU host and salvages same-day
         omniPublishTime: "11:30",
         autoRepairEnabled: true,
         cadenceFailoverEnabled: true,
+        experimentalEnginesEnabled: true,
       }),
     },
     colabClient: {
@@ -1901,7 +2201,7 @@ test("local-video-client waitAndDownloadClip aborts after consecutive HTTP 404s 
   }
 });
 
-test("pipeline-runner lowers high-WPM speed down to 0.72 and inserts pause break when still >185 WPM", async () => {
+test("pipeline-runner lowers high-WPM speed down to 0.88 floor and inserts pause break when still >185 WPM", async () => {
   const { createPipelineRunner } = require("../lib/pipeline-runner");
   const { createProjectStore } = require("../lib/project-store");
   const tmp = makeTmpDir("vs-wpm-repair-");
@@ -1967,9 +2267,9 @@ test("pipeline-runner lowers high-WPM speed down to 0.72 and inserts pause break
     await runner.tick(); // queued -> rendering_clips
     await runner.tick(); // rendering_clips -> cached -> building_final
     await runner.tick(); // building_final -> verifying_gates
-    await runner.tick(); // verifying_gates #1 -> lowers speed 0.8 -> 0.72
+    await runner.tick(); // verifying_gates #1 -> lowers speed 0.8 -> 0.88 floor? (clamped >= 0.88)
     const afterSpeed = store.getProject(proj.id).storyboard.scenes[0];
-    assert.equal(afterSpeed.speed, 0.72, "first repair must lower speed down to 0.72 floor");
+    assert.equal(afterSpeed.speed, 0.88, "first repair must respect natural 0.88 speed floor");
 
     await runner.tick(); // building_final
     await runner.tick(); // verifying_gates #2 -> inserts [pause 0.35s]
@@ -2045,6 +2345,200 @@ test("pipeline-runner aborts hybrid-local-paper BEFORE calling localVideoClient 
     assert.equal(localCalled, false, "localVideoClient must never be invoked when 2D stage preflight fails");
     assert.equal(run.stage, "needs_attention");
     assert.match(run.lastMessage, /preflight failed before GPU render/i);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("autoRepairProjectForGates enforces >= 0.92 speed floor on hook scenes", () => {
+  const { autoRepairProjectForGates } = require("../lib/pipeline-runner");
+  const { createProjectStore } = require("../lib/project-store");
+  const tmp = makeTmpDir("vs-hook-floor-");
+  try {
+    const store = createProjectStore({ dataDir: path.join(tmp, "data") });
+    const proj = store.createProject({ id: "hook-floor", title: "Hook Floor", format: "9:16" });
+    store.saveStoryboard(proj.id, {
+      version: 1,
+      title: "Hook Floor",
+      format: "9:16",
+      voice: { mode: "cloned", voiceId: "narrator", speed: 0.92 },
+      scenes: [
+        {
+          id: "s01-hook",
+          narration: "One ocean giant opens its mouth wide enough for a whole school bus.",
+          speed: 0.92,
+          storyBeat: { intent: "hook" },
+          visual: { type: "local-video", src: "clip-01.mp4" },
+        },
+      ],
+    });
+    const res = autoRepairProjectForGates({
+      project: store.getProject(proj.id),
+      store,
+      audit: {
+        checks: [{ id: "pacing-wpm-s01-hook", scope: "s01-hook", severity: "warn", category: "retention-pacing", message: "Scene 's01-hook' narration pace is 190 WPM." }],
+        sceneMatrix: [{ sceneId: "s01-hook", wpm: 190 }],
+        summaryMetrics: { avgWpm: 190 },
+      },
+    });
+    assert.equal(res.repaired, true);
+    assert.equal(store.getProject(proj.id).storyboard.scenes[0].speed, 0.92);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("pipeline-runner passes skipVisualFrames=false and prevents same-day failover pileup when original published", async () => {
+  const { createPipelineRunner } = require("../lib/pipeline-runner");
+  const { createProjectStore } = require("../lib/project-store");
+  const tmp = makeTmpDir("vs-anticannibal-");
+  try {
+    const store = createProjectStore({ dataDir: path.join(tmp, "data") });
+    const nowIso = new Date().toISOString();
+    const orig = store.createProject({ id: "orig-short", title: "Original Short", format: "9:16" });
+    store.updateMeta(orig.id, {
+      status: "published-youtube",
+      youtube: { videoId: "orig123", privacyStatus: "public", uploadedAt: nowIso },
+    });
+
+    const fo = store.createProject({ id: "failover-short", title: "Failover Short", format: "9:16" });
+    store.updateMeta(fo.id, { cadenceFailoverFromProjectId: orig.id, cadenceFailoverFromRunId: "pr-orig" });
+    store.saveStoryboard(fo.id, {
+      version: 1,
+      title: "Failover Short",
+      format: "9:16",
+      scenes: [{ id: "s1", narration: "Short line.", visual: { type: "local-video", src: "clip-01.mp4" } }],
+      factCheck: { required: false, verified: true, scriptFingerprint: "old" },
+    });
+    const fakeBuild = makeFakeBuild(store.getProject(fo.id));
+    fs.writeFileSync(path.join(fo.assetsDir, "clip-01.mp4"), Buffer.alloc(2048, 2));
+    store.updateMeta(fo.id, { latestBuild: fakeBuild, builds: [fakeBuild] });
+
+    let seenSkipVisualFrames = null;
+    let scheduledPublishAt = "";
+    const runner = createPipelineRunner({
+      store,
+      localVideoClient: { async submitClip() { throw new Error("should not call"); } },
+      assembler: { async buildProject() { return { ...fakeBuild, fallbacks: [] }; } },
+      youtube: {
+        async publishDraft(args) {
+          scheduledPublishAt = args.publishAt;
+          return { ok: true, videoId: "fo123", privacyStatus: "private", publishAt: args.publishAt, url: "https://youtu.be/fo123" };
+        },
+      },
+      auditBuildFn: (args) => {
+        seenSkipVisualFrames = args.skipVisualFrames;
+        return { passed: true, score: 96, grade: "A", checks: [], sceneMatrix: [], summaryMetrics: {} };
+      },
+      auditTruthFn: () => ({ passed: true, score: 100 }),
+      auditPackagingFn: () => ({ passed: true, score: 100, failCount: 0, checks: [] }),
+      statePath: path.join(tmp, "runs.json"),
+      autoTickOnEnqueue: false,
+    });
+
+    const enq = runner.enqueueProject({
+      projectId: fo.id,
+      engine: "local-video",
+      autoPublish: true,
+      allowPublic: true,
+      publishAt: nowIso,
+      cadenceFailoverFromRunId: "pr-orig",
+    });
+    await runner.tick(); // queued -> rendering_clips
+    await runner.tick(); // rendering_clips -> building_final
+    await runner.tick(); // building_final -> verifying_gates
+    await runner.tick(); // verifying_gates -> scheduling_youtube
+    await runner.tick(); // scheduling_youtube -> completed
+
+    assert.equal(seenSkipVisualFrames, false, "runVerifyingGates must NOT skip visual frame audits");
+    const run = runner.getRun(enq.run.id);
+    assert.equal(run.stage, "completed");
+    assert.ok(Date.parse(scheduledPublishAt) - Date.now() >= 18 * 60 * 60 * 1000 - 60000, `expected failover pushed to next day (>=18h gap), got ${scheduledPublishAt}`);
+    assert.ok(run.logs.some((l) => /already published\/scheduled/i.test(l)));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("autoRepairProjectForGates fails fast on unrepairable vis- or story-visual- hard failures", () => {
+  const { autoRepairProjectForGates } = require("../lib/pipeline-runner");
+  const { createProjectStore } = require("../lib/project-store");
+  const tmp = makeTmpDir("vs-fastfail-vis-");
+  try {
+    const store = createProjectStore({ dataDir: path.join(tmp, "data") });
+    const proj = store.createProject({ id: "fastfail-vis", title: "Fast Fail Vis", format: "9:16" });
+    store.saveStoryboard(proj.id, {
+      version: 1,
+      title: "Fast Fail Vis",
+      format: "9:16",
+      voice: { mode: "cloned", voiceId: "narrator", speed: 0.96 },
+      scenes: [{ id: "s01-hook", narration: "Fast test line.", speed: 0.96, visual: { type: "motion-html", htmlSrc: "s1.html" } }],
+    });
+    const res = autoRepairProjectForGates({
+      project: store.getProject(proj.id),
+      store,
+      audit: {
+        checks: [
+          { id: "vis-motion-jitter-s01-hook", scope: "s01-hook", severity: "fail", message: "jitterRatio=0.72" },
+          { id: "audio-adj-f0-s01-hook", scope: "s01-hook", severity: "warn", message: "pitch shift" },
+        ],
+      },
+    });
+    assert.equal(res.repaired, false);
+    assert.equal(res.storyboardChanged, false);
+    assert.equal(res.notes[0], "skip-auto-repair:unrepairable-visual-fail");
+    assert.equal(store.getProject(proj.id).storyboard.scenes[0].seed, 42);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("pipeline-runner skips blocking waitForVram for layered-2d and cel-2d runs", async () => {
+  const { createPipelineRunner } = require("../lib/pipeline-runner");
+  const { createProjectStore } = require("../lib/project-store");
+  const tmp = makeTmpDir("vs-2d-no-vram-wait-");
+  try {
+    const store = createProjectStore({ dataDir: path.join(tmp, "data") });
+    const proj = store.createProject({ id: "fast-2d", title: "Fast 2D", format: "9:16" });
+    store.saveStoryboard(proj.id, {
+      version: 1,
+      title: "Fast 2D",
+      format: "9:16",
+      scenes: [{ id: "s01", narration: "Quick 2D line.", visual: { type: "motion-html", engine: "cel-slop-12fps", htmlSrc: "s1.html" } }],
+    });
+    const fakeBuild = makeFakeBuild(store.getProject(proj.id));
+    let waitForVramCalled = false;
+    const runner = createPipelineRunner({
+      store,
+      statePath: path.join(tmp, "runs.json"),
+      autoTickOnEnqueue: false,
+      localVideoClient: {
+        waitForVram: async () => {
+          waitForVramCalled = true;
+          throw new Error("2D runs must never block on waitForVram");
+        },
+        evictOllamaVram: async () => ({ ok: true }),
+      },
+      assembler: {
+        buildProject: async (pid) => {
+          const p = store.getProject(pid);
+          store.updateMeta(pid, { latestBuild: fakeBuild, builds: [fakeBuild] });
+          return { ...fakeBuild, fallbacks: [] };
+        },
+      },
+      auditBuildFn: () => ({ passed: true, score: 95, grade: "A", checks: [] }),
+      auditTruthFn: () => ({ passed: true, score: 100 }),
+      auditPackagingFn: () => ({ passed: true, score: 100, failCount: 0, checks: [] }),
+    });
+    const enq = runner.enqueueProject({ projectId: proj.id, autoPublish: false });
+    assert.equal(enq.run.engine, "cel-2d");
+    await runner.tick(); // queued -> rendering_clips
+    await runner.tick(); // rendering_clips -> building_final
+    await runner.tick(); // building_final -> verifying_gates
+    await runner.tick(); // verifying_gates -> scheduling_youtube
+    await runner.tick(); // scheduling_youtube -> completed
+    assert.equal(waitForVramCalled, false);
+    assert.equal(runner.getRun(enq.run.id).stage, "completed");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

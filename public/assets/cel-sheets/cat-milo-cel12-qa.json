@@ -1,0 +1,175 @@
+{
+  "pass": true,
+  "strictPass": true,
+  "score": 100,
+  "id": "cat-milo",
+  "failedFrames": [],
+  "metrics": {
+    "borderFails": 0,
+    "scaleFails": 0,
+    "jitterFails": 0,
+    "medianUprightH": 200,
+    "avgSeedSim": 0.997,
+    "motionDiffs": [
+      0.377,
+      0.392,
+      0.464
+    ],
+    "avgMotionDiff": 0.411,
+    "perClipMotion": {
+      "idle": {
+        "frameCount": 2,
+        "diffs": [
+          0.316
+        ],
+        "avgDiff": 0.316,
+        "halfCycleAlt": null,
+        "ok": true
+      },
+      "walk": {
+        "frameCount": 4,
+        "diffs": [
+          0.377,
+          0.392,
+          0.464
+        ],
+        "avgDiff": 0.411,
+        "halfCycleAlt": null,
+        "ok": true
+      },
+      "run": {
+        "frameCount": 4,
+        "diffs": [
+          0.377,
+          0.392,
+          0.464
+        ],
+        "avgDiff": 0.411,
+        "halfCycleAlt": null,
+        "ok": true
+      },
+      "attack": {
+        "frameCount": 4,
+        "diffs": [
+          0.545,
+          0.501,
+          0.39
+        ],
+        "avgDiff": 0.479,
+        "halfCycleAlt": null,
+        "ok": true
+      }
+    },
+    "motionOk": true
+  },
+  "perFrame": [
+    {
+      "idx": 0,
+      "ok": true,
+      "issues": [],
+      "borderHits": 0,
+      "h": 207,
+      "bottomY": 235,
+      "seedSim": 0.997
+    },
+    {
+      "idx": 1,
+      "ok": true,
+      "issues": [],
+      "borderHits": 0,
+      "h": 213,
+      "bottomY": 235,
+      "seedSim": 0.998
+    },
+    {
+      "idx": 2,
+      "ok": true,
+      "issues": [],
+      "borderHits": 0,
+      "h": 194,
+      "bottomY": 235,
+      "seedSim": 0.994
+    },
+    {
+      "idx": 3,
+      "ok": true,
+      "issues": [],
+      "borderHits": 0,
+      "h": 189,
+      "bottomY": 235,
+      "seedSim": 0.997
+    },
+    {
+      "idx": 4,
+      "ok": true,
+      "issues": [],
+      "borderHits": 0,
+      "h": 202,
+      "bottomY": 235,
+      "seedSim": 0.998
+    },
+    {
+      "idx": 5,
+      "ok": true,
+      "issues": [],
+      "borderHits": 0,
+      "h": 198,
+      "bottomY": 235,
+      "seedSim": 0.995
+    },
+    {
+      "idx": 6,
+      "ok": true,
+      "issues": [],
+      "borderHits": 0,
+      "h": 178,
+      "bottomY": 235,
+      "seedSim": 0.998
+    },
+    {
+      "idx": 7,
+      "ok": true,
+      "issues": [],
+      "borderHits": 0,
+      "h": 200,
+      "bottomY": 235,
+      "seedSim": 0.998
+    },
+    {
+      "idx": 8,
+      "ok": true,
+      "issues": [],
+      "borderHits": 0,
+      "h": 189,
+      "bottomY": 235,
+      "seedSim": 0.999
+    },
+    {
+      "idx": 9,
+      "ok": true,
+      "issues": [],
+      "borderHits": 0,
+      "h": 215,
+      "bottomY": 235,
+      "seedSim": 0.998
+    },
+    {
+      "idx": 10,
+      "ok": true,
+      "issues": [],
+      "borderHits": 0,
+      "h": 183,
+      "bottomY": 235,
+      "seedSim": 0.998
+    },
+    {
+      "idx": 11,
+      "ok": true,
+      "issues": [],
+      "borderHits": 0,
+      "h": 210,
+      "bottomY": 235,
+      "seedSim": 0.997
+    }
+  ]
+}
